@@ -264,7 +264,8 @@ cmake_language(DEFER CALL record_options)
 
             other_tool = 'msbuild' if win else 'make'
             other_compiler = 'msvc' if win else 'apple-clang'
-            baseline = prep(original, other_tool, other_compiler)
+            baseline = prep(original, other_tool, other_compiler,
+                            extra_env={'DOTNET_PROCESSOR_COUNT': '3', 'CMAKE_BUILD_PARALLEL_LEVEL': '8'} if win else None)
             legacy = prep(original, other_tool, other_compiler, 'legacy')
             self.assertEqual(len({g['group'] for g in (primary, baseline, legacy)}), 3)
             for g, world, examples in ((primary, True, True), (legacy, win, not win)):
@@ -309,7 +310,9 @@ cmake_language(DEFER CALL record_options)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(loop_result(p.stdout)['status'], 'passed')
                 if win and g == baseline:
-                    self.assertEqual(g['parallel_jobs'], '8')
+                    self.assertEqual(g['parallel_jobs'], '3')
+                    run_log = root / 'hobl_data' / 'opencv_raw' / g['group'] / 'measured_1_run.log'
+                    self.assertIn('MSBuild Release arguments: --parallel 3 -- ', run_log.read_text(encoding='utf-8-sig'))
                     receipt = work / ('b-' + g['group']) / 'compiler-budget.txt'
                     props = dict(line.split('=', 1) for line in receipt.read_text(encoding='utf-8-sig').splitlines())
                     cpus = run('pwsh', '-NoProfile', '-Command', '[Environment]::ProcessorCount').stdout.strip()

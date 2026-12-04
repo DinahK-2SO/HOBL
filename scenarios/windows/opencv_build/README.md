@@ -124,18 +124,27 @@ without generating or installing the additional `opencv_version_win32` executabl
 The historical Windows recipe keeps the upstream version targets.
 The selected OpenCV revision and enabled modules
 determine the actual example targets; check `targets.txt` before comparing times.
-In this comparison branch, aligned Windows MSBuild uses `--parallel 8`, the
-effective project limit of the [OpenCV Windows PR workflow](https://github.com/opencv/ci-gha-workflow/blob/990bf0deafd62eb29bf960593600d9b8b6769ada/.github/workflows/OCV-PR-Windows.yaml#L91).
-Windows Ninja and macOS still use the device's logical CPU count.
+The [OpenCV Windows PR workflow](https://github.com/opencv/ci-gha-workflow/blob/990bf0deafd62eb29bf960593600d9b8b6769ada/.github/workflows/OCV-PR-Windows.yaml#L91)
+sets `CMAKE_BUILD_PARALLEL_LEVEL=8`. For a Windows Visual Studio build, the
+[proposed CI action](https://github.com/opencv/ci-gha-workflow/blob/a83c7a68aca710f34bac42b25f8c7ef45edcee31/configure-and-build/action.yml#L44-L62)
+passes that environment value as `--parallel`. Only its **compiler** budget
+prefers the available logical CPU count and falls back to the environment value.
+If the variable is unset, the CI action does not add the scheduling switches.
 
 To compare the [Windows CI scheduling change](https://github.com/opencv/ci-gha-workflow/pull/359)
 on one device, use the same OpenCV SHA, MSBuild + MSVC, drive, warm-ups and
 measured loops. Select the [control HOBL revision](https://github.com/DinahK-2SO/HOBL/commit/2029c603176842ff6cb016c49e4d064fd382a980)
-for one run and its candidate child for the other. The control passes only
-`--parallel 8`. The candidate keeps those eight project jobs and passes
-`MultiProcCL=true`, `MultiProcMaxCount=<available logical CPUs>`,
-`EnforceProcessCountAcrossBuilds=true` and `EnableClServerMode=true` to MSBuild.
-If the CPU count is unavailable, the compiler budget falls back to eight.
+for one run and this candidate revision for the other. The control passes only
+`--parallel 8`. The HOBL candidate deliberately uses `--parallel N`, where
+N is the available logical CPU count at prep. Every loop reuses that recorded
+`parallel_jobs` value. The candidate also passes `MultiProcCL=true`,
+`MultiProcMaxCount=<logical CPUs available to the build process>`,
+`EnforceProcessCountAcrossBuilds=true` and `EnableClServerMode=true`.
+Both CPU-count lookups use the recorded prep value of `CMAKE_BUILD_PARALLEL_LEVEL`
+only if the processor count is unavailable; if neither is valid, the run stops.
+No environment setting is needed when the CPU count is available. If N is not
+8, A/B measures **both** the project-limit change and the scheduling properties.
+Windows Ninja, macOS and the Windows `legacy` recipe keep their original behavior.
 These switches apply to the Release build in both warm-ups and measured loops,
 not clean, install or product checks. Each candidate loop's run log records
 the arguments. Use distinct report names (for example `ci359_a` and `ci359_b`)

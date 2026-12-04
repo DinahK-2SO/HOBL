@@ -18,7 +18,7 @@ if ($OpenCVVersion) {
     $jobs = if ($BuildConfig -eq 'legacy') {
         'default'
     } elseif ($BuildTool -eq 'msbuild') {
-        8
+        Get-OpenCvCiJobCount -Fallback $env:CMAKE_BUILD_PARALLEL_LEVEL
     } else {
         [Environment]::ProcessorCount
     }

@@ -3,6 +3,20 @@
 
 param([string]$BuildTool, [string]$Compiler, [string]$PreparedInstance)
 
+function Get-OpenCvCiJobCount([string]$Fallback) {
+    try {
+        $count = [Environment]::ProcessorCount
+    } catch [System.Management.Automation.GetValueInvocationException] {
+        $count = $null
+    }
+    if ($count -gt 0) { return $count }
+    if ($Fallback -match '\A0*([1-9][0-9]*)\z') {
+        Write-Warning "Cannot read the available logical processor count; using CMAKE_BUILD_PARALLEL_LEVEL=$Fallback."
+        return $Matches[1]
+    }
+    throw "Cannot read the available logical processor count; expected a positive decimal CMAKE_BUILD_PARALLEL_LEVEL as fallback, got '$Fallback'."
+}
+
 # Prep and each measured loop run in separate RPC processes. Ninja needs the VS
 # headers, libraries, SDK and tools in both, not just during installation.
 $nativeArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()

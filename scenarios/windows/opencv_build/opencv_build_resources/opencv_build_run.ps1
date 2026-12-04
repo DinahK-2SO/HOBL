@@ -142,15 +142,7 @@ $parallel = $config.parallel_jobs
 $buildArgs = if ($parallel -eq 'default') { @() } elseif ($parallel -match '^[1-9][0-9]*$') { @('--parallel', $parallel) } else { throw " ERROR - Invalid prepared parallelism: $parallel" }
 if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild') {
     if ($parallel -notmatch '^[1-9][0-9]*$') { throw " ERROR - Expected a positive MSBuild project limit: $parallel" }
-    try {
-        $compilerJobs = [Environment]::ProcessorCount
-    } catch [System.Management.Automation.GetValueInvocationException] {
-        $compilerJobs = $null
-    }
-    if ($compilerJobs -lt 1) {
-        Write-Warning "Cannot determine the available logical processor count; using the project limit ($parallel) for the shared compiler budget."
-        $compilerJobs = $parallel
-    }
+    $compilerJobs = Get-OpenCvCiJobCount -Fallback $config.CMAKE_BUILD_PARALLEL_LEVEL
     $buildArgs += @('--', '/p:MultiProcCL=true', "/p:MultiProcMaxCount=$compilerJobs",
                     '/p:EnforceProcessCountAcrossBuilds=true', '/p:EnableClServerMode=true')
     "MSBuild Release arguments: $($buildArgs -join ' ')" | log
