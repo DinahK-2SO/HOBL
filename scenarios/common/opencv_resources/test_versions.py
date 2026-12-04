@@ -203,8 +203,17 @@ cmake_language(DEFER CALL record_options)
             run('git', 'init', '-b', '4.x')
             run('git', 'config', 'user.name', 'Fixture')
             run('git', 'config', 'user.email', 'fixture@example.invalid')
+            if win:
+                # Have MSBuild itself record the properties that reached the executable.
+                (origin / 'Directory.Build.targets').write_text('''<Project>
+  <Target Name="RecordCompilerBudget" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)'=='opencv_version'">
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/compiler-budget.txt" Overwrite="true"
+      Lines="MultiProcCL=$(MultiProcCL);MultiProcMaxCount=$(MultiProcMaxCount);EnforceProcessCountAcrossBuilds=$(EnforceProcessCountAcrossBuilds);EnableClServerMode=$(EnableClServerMode)" />
+  </Target>
+</Project>''')
             (origin / 'CMakeLists.txt').write_text(
                 'cmake_minimum_required(VERSION 3.24)\nproject(fixture C CXX)\n'
+                'if(MSVC)\n  configure_file(Directory.Build.targets Directory.Build.targets COPYONLY)\nendif()\n'
                 'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n'
                 'if(BUILD_opencv_world)\n'
                 '  add_library(opencv_world SHARED world.c)\n'
@@ -299,6 +308,13 @@ cmake_language(DEFER CALL record_options)
                     p = run(*cmd, check=False)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(loop_result(p.stdout)['status'], 'passed')
+                if win and g == baseline:
+                    self.assertEqual(g['parallel_jobs'], '8')
+                    receipt = work / ('b-' + g['group']) / 'compiler-budget.txt'
+                    props = dict(line.split('=', 1) for line in receipt.read_text(encoding='utf-8-sig').splitlines())
+                    cpus = run('pwsh', '-NoProfile', '-Command', '[Environment]::ProcessorCount').stdout.strip()
+                    self.assertEqual(props, dict(MultiProcCL='true', MultiProcMaxCount=cpus,
+                                                 EnforceProcessCountAcrossBuilds='true', EnableClServerMode='true'))
                 logs = root / 'hobl_data' / 'opencv_raw' / g['group']
                 self.assertTrue((logs / 'measured_1_check.log').is_file())
                 self.assertIn('EXECUTABLE opencv_version', (logs / 'targets.txt').read_text())

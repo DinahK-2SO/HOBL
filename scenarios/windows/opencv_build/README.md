@@ -128,6 +128,19 @@ In this comparison branch, aligned Windows MSBuild uses `--parallel 8`, the
 effective project limit of the [OpenCV Windows PR workflow](https://github.com/opencv/ci-gha-workflow/blob/990bf0deafd62eb29bf960593600d9b8b6769ada/.github/workflows/OCV-PR-Windows.yaml#L91).
 Windows Ninja and macOS still use the device's logical CPU count.
 
+To compare the [Windows CI scheduling change](https://github.com/opencv/ci-gha-workflow/pull/359)
+on one device, use the same OpenCV SHA, MSBuild + MSVC, drive, warm-ups and
+measured loops. Select the [control HOBL revision](https://github.com/DinahK-2SO/HOBL/commit/2029c603176842ff6cb016c49e4d064fd382a980)
+for one run and its candidate child for the other. The control passes only
+`--parallel 8`. The candidate keeps those eight project jobs and passes
+`MultiProcCL=true`, `MultiProcMaxCount=<available logical CPUs>`,
+`EnforceProcessCountAcrossBuilds=true` and `EnableClServerMode=true` to MSBuild.
+If the CPU count is unavailable, the compiler budget falls back to eight.
+These switches apply to the Release build in both warm-ups and measured loops,
+not clean, install or product checks. Each candidate loop's run log records
+the arguments. Use distinct report names (for example `ci359_a` and `ci359_b`)
+so the two HOBL revisions are not pooled under the same name.
+
 For OpenCV 5.x on Windows ARM64, aligned Ninja asks OpenCV for the same
 separate `opencv_world_NEON` dispatch target as Visual Studio. This groups
 existing compilations; it adds no second copy of the kernels. The
