@@ -124,7 +124,9 @@ without generating or installing the additional `opencv_version_win32` executabl
 The historical Windows recipe keeps the upstream version targets.
 The selected OpenCV revision and enabled modules
 determine the actual example targets; check `targets.txt` before comparing times.
-Both platforms pass a logical-CPU-count parallel job limit to CMake, not a count of busy cores.
+In this comparison branch, aligned Windows MSBuild uses `--parallel 8`, the
+effective project limit of the [OpenCV Windows PR workflow](https://github.com/opencv/ci-gha-workflow/blob/990bf0deafd62eb29bf960593600d9b8b6769ada/.github/workflows/OCV-PR-Windows.yaml#L91).
+Windows Ninja and macOS still use the device's logical CPU count.
 
 For OpenCV 5.x on Windows ARM64, aligned Ninja asks OpenCV for the same
 separate `opencv_world_NEON` dispatch target as Visual Studio. This groups

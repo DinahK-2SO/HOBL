@@ -15,7 +15,13 @@ if ($OpenCVVersion) {
     $ErrorActionPreference = 'Stop'
     $workspace = & $workspaceScript -WorkspaceVolume $WorkspaceVolume -OpenCVVersion $OpenCVVersion
     . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler
-    $jobs = if ($BuildConfig -eq 'legacy') { 'default' } else { [Environment]::ProcessorCount }
+    $jobs = if ($BuildConfig -eq 'legacy') {
+        'default'
+    } elseif ($BuildTool -eq 'msbuild') {
+        8
+    } else {
+        [Environment]::ProcessorCount
+    }
     $workRoot = $workspace.root.Replace('\', '/')
     cmake "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
         "-DWORK_ROOT=$workRoot" "-DWORKSPACE_VOLUME=$WorkspaceVolume" `
