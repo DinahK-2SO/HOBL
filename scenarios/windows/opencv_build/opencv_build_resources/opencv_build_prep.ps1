@@ -5,6 +5,8 @@ param(
     [string]$logFile = "",
     [string]$OpenCVVersion,
     [switch]$Parts,
+    [switch]$CheckPartsPython,
+    [string]$PartsPython,
     [ValidateSet('aligned_workload', 'legacy')][string]$BuildConfig = 'aligned_workload',
     [ValidateSet('ninja', 'msbuild')][string]$BuildTool = 'ninja',
     [ValidateSet('clang-cl', 'msvc')][string]$Compiler = 'clang-cl',
@@ -16,9 +18,21 @@ if ($OpenCVVersion) {
     $ErrorActionPreference = 'Stop'
     $workspace = & $workspaceScript -WorkspaceVolume $WorkspaceVolume -OpenCVVersion $OpenCVVersion
     . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler
+    if ($CheckPartsPython) {
+        cmake -P (Join-Path $PSScriptRoot 'parts-python.cmake')
+        if ($LASTEXITCODE -ne 0) { throw 'OpenCV attribution Python preflight failed on the Windows DUT.' }
+    }
     $jobs = if ($BuildConfig -eq 'legacy') { 'default' } else { [Environment]::ProcessorCount }
     $workRoot = $workspace.root.Replace('\', '/')
-    cmake "-DPARTS=$($Parts.IsPresent)" "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
+    $pythonArgs = @()
+    if ($PSBoundParameters.ContainsKey('PartsPython')) {
+        if (-not $Parts -or -not [IO.Path]::IsPathFullyQualified($PartsPython) -or
+            [IO.Path]::GetExtension($PartsPython) -ne '.exe' -or -not (Test-Path -LiteralPath $PartsPython -PathType Leaf)) {
+            throw "Preflighted OpenCV attribution Python is not available for diagnostic prep: '$PartsPython'. Repeat prep."
+        }
+        $pythonArgs = @("-DPython3_EXECUTABLE:FILEPATH=$PartsPython")
+    }
+    cmake @pythonArgs "-DPARTS=$($Parts.IsPresent)" "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
         "-DWORK_ROOT=$workRoot" "-DWORKSPACE_VOLUME=$WorkspaceVolume" `
         "-DCOMPILER=$Compiler" "-DARCH=$nativeArch" "-DJOBS=$jobs" -P (Join-Path $PSScriptRoot 'prepare.cmake')
     if ($LASTEXITCODE -ne 0) { throw " ERROR - OpenCV setup failed: $OpenCVVersion/$BuildConfig/$BuildTool/$Compiler/$nativeArch" }

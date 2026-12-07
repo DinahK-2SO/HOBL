@@ -119,6 +119,10 @@ endif()
 
 file(SHA256 "${cc}" cc_hash)
 if(PARTS)
+    if(CMAKE_HOST_WIN32 AND NOT DEFINED Python3_EXECUTABLE)
+        # A standalone diagnostic prep has no earlier HOBL preflight receipt.
+        include("${CMAKE_CURRENT_LIST_DIR}/parts-python.cmake")
+    endif()
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
     set(parts_python "${Python3_EXECUTABLE}")
     # This option selects a separate build tree, including for the VS generator.

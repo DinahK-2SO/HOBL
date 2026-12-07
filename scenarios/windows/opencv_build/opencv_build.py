@@ -10,7 +10,7 @@ import core.app_scenario
 from core.parameters import Params
 from scenarios.common.opencv_resources.deployment import capture_generated, prepare_groups, stage_resources
 from scenarios.common.opencv_resources.results import defaults, hobl_version, measure, settings
-from scenarios.common.opencv_resources.parts_study import collect_parts
+from scenarios.common.opencv_resources.parts_study import collect_parts, prepared_parts_python
 from datetime import datetime
 
 class OpencvBuild(core.app_scenario.Scenario):
@@ -46,8 +46,13 @@ class OpencvBuild(core.app_scenario.Scenario):
         def configure(version, parts=False):
             args = f"-OpenCVVersion {version} -BuildConfig {c['build_config']} -BuildTool {c['build_tool']} -Compiler {c['compiler']}"
             if parts:
-                args += " -Parts"
-            return self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_prep.ps1" {args} {placement}'])
+                args += f' -Parts -PartsPython "{self.parts_python}"'
+            elif c.get('part_loops'):
+                args += " -CheckPartsPython"
+            output = self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_prep.ps1" {args} {placement}'])
+            if not parts and c.get('part_loops'):
+                self.parts_python = prepared_parts_python(output)
+            return output
 
         self.groups = prepare_groups(self, configure)
         self.configure_version = configure

@@ -5,7 +5,7 @@
 
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .deployment import capture_generated
 from .results import loop_result
@@ -15,6 +15,13 @@ from .versions import prepared_group
 PIN = '8b5e51541d6ae89aa8a122558d86cec67301eeca'
 STACKS = (('msbuild', 'msvc'), ('ninja', 'msvc'), ('ninja', 'clang-cl'),
           ('make', 'apple-clang'), ('ninja', 'apple-clang'))
+
+
+def prepared_parts_python(output):
+    paths = re.findall(r'^HOBL_OPENCV_PART_PYTHON=([^"\r\n]+)\r?$', output, re.MULTILINE)
+    if len(paths) != 1 or not PureWindowsPath(paths[0]).is_absolute() or PureWindowsPath(paths[0]).suffix.lower() != '.exe':
+        raise ValueError(f'No unique absolute Windows DUT Python executable in attribution preflight: {output[-500:]}')
+    return paths[0]
 
 
 def collect_parts(scenario, invoke):

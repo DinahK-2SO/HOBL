@@ -14,8 +14,40 @@ from types import SimpleNamespace
 
 from . import part_build
 from .deployment import stage_resources
+from .parts_study import prepared_parts_python
 from .results import loop_result
 from .versions import prepared_group
+
+
+@unittest.skipUnless(os.name == 'nt' and (os.environ.get('HOBL_TEST_CMAKE') or shutil.which('cmake')),
+                     'Windows DUT CMake required')
+class WindowsPartsPython(unittest.TestCase):
+    def test_shadowing_pyenv_shim_and_unusable_selection(self):
+        cmake = os.environ.get('HOBL_TEST_CMAKE') or shutil.which('cmake')
+        with tempfile.TemporaryDirectory(prefix='parts pyenv ') as tmp:
+            root = Path(tmp) / '.pyenv' / 'pyenv-win'
+            shims, tools = root / 'shims', root / 'bin'
+            shims.mkdir(parents=True)
+            tools.mkdir()
+            (shims / 'python').write_bytes(b'#!/bin/sh\nexit 1\n')
+            (tools / 'pyenv.bat').write_text('@echo off\nif not "%~1 %~2"=="which python" exit /b 2\n'
+                                              'echo %FIXTURE_PART_PYTHON%\n')
+            env = dict(os.environ, USERPROFILE=tmp, FIXTURE_PART_PYTHON=sys.executable,
+                       PATH=os.pathsep.join(map(str, (shims, Path(os.environ['SystemRoot']) / 'System32'))))
+            for name in ('PYENV_ROOT', 'VIRTUAL_ENV', 'CONDA_PREFIX'):
+                env.pop(name, None)
+            args = [cmake, '-DPython3_FIND_REGISTRY=NEVER', '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=FALSE',
+                    '-P', str(part_build.HERE / 'parts-python.cmake')]
+            def invoke():
+                return subprocess.run(args, cwd=tmp, env=env, text=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, check=True).stdout
+            self.assertEqual(Path(prepared_parts_python(invoke())), Path(sys.executable))
+            env['FIXTURE_PART_PYTHON'] = str(root / 'missing version' / 'python.exe')
+            with self.assertRaises(subprocess.CalledProcessError) as failed:
+                invoke()
+            self.assertIn('which python', failed.exception.stdout)
+            self.assertIn('missing version', failed.exception.stdout)
+            self.assertNotIn('HOBL_OPENCV_PART_PYTHON=', failed.exception.stdout)
 
 
 @unittest.skipUnless(os.environ.get('HOBL_TEST_GENERATOR'), 'opt-in native CMake fixture')
@@ -103,6 +135,12 @@ install(TARGETS opencv_version DESTINATION bin)
             (files / 'openexr-dependency.cmake').write_text(
                 'function(hobl_prepare_openexr out)\nset(${out} "${WORK_ROOT}/fixture-prefix" PARENT_SCOPE)\nendfunction()\n')
             groups = []
+            if windows:
+                # The preflight and later diagnostic prep are different DUT RPCs.
+                # Only preflight sees this environment; the pinned executable must survive.
+                venv = root / 'diagnostic runtime'
+                subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(venv)], check=True)
+                expected_python = venv / 'Scripts' / 'python.exe'
             for phase in ('measured', 'parts'):
                 if windows:
                     args = ['pwsh', '-NoProfile', '-File', files / (module + '_prep.ps1'), '-OpenCVVersion', pin,
@@ -111,8 +149,18 @@ install(TARGETS opencv_version DESTINATION bin)
                     args = ['zsh', files / (module + '_prep.sh'), pin, 'aligned_workload', tool, compiler]
                 if phase == 'parts':
                     args.append('-Parts' if windows else 'parts')
-                group = prepared_group(run(args))
+                    if windows:
+                        args.extend(('-PartsPython', pinned_python))
+                elif windows:
+                    args.append('-CheckPartsPython')
+                    env['VIRTUAL_ENV'] = str(venv)
+                output = run(args)
+                group = prepared_group(output)
                 groups.append(group)
+                if phase == 'measured' and windows:
+                    pinned_python = prepared_parts_python(output)
+                    del env['VIRTUAL_ENV']
+                    self.assertEqual(Path(pinned_python), expected_python)
                 if windows:
                     args = ['pwsh', '-NoProfile', '-File', files / (module + '_run.ps1'), '-OpenCVVersion', pin,
                             '-Commit', pin, '-Group', group['group'], '-Phase', phase, '-Loop', '1']
@@ -125,6 +173,9 @@ install(TARGETS opencv_version DESTINATION bin)
                 if phase == 'parts':
                     self.assertEqual(hashlib.sha256((raw / 'parts_1_actions.json').read_bytes()).hexdigest(),
                                      receipt['parts_sha256'])
+                    if windows:
+                        cfg = dict(s.split('=', 1) for s in (raw / 'configuration.txt').read_text().splitlines())
+                        self.assertEqual(Path(cfg['parts_python']), expected_python)
                 else:
                     self.assertNotIn('parts_sha256', receipt)
                     self.assertFalse(any(raw.glob('*_actions.json')))

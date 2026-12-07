@@ -22,7 +22,11 @@ global:module_name=cv5_na mac_opencv_build:opencv_version=8b5e51541d6ae89aa8a122
 ```
 
 In addition to the [ordinary scenario prerequisites](README.md#choose-the-source-windows-and-macos), diagnostic DUTs need
-a runnable Python 3.8+ interpreter visible to CMake. MSBuild uses the installed VS 2022 MSBuild assemblies and Windows .NET
+a runnable Python 3.8+ interpreter in the **DUT execution account**. Before any Windows warm-up or scored build, the
+scenario probes Python on the DUT. If CMake cannot use the normal interpreter or finds a shim, it tries the existing
+pyenv-win selection (`pyenv which python`) and verifies the real `sys.executable`. Diagnostic prep and run use that absolute
+executable across RPCs; the probe does not install Python, change PATH or change pyenv's global version. Host reporting Python
+is separate. MSBuild uses the installed VS 2022 MSBuild assemblies and Windows .NET
 Framework C# compiler for its event logger. No profiler installation, privileged trace or patch to OpenCV is needed.
 Allow disk space for a second build tree. With `part_loops=0` (the default) no additional tree or Python-on-DUT dependency is required.
 
