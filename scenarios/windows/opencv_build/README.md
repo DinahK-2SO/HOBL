@@ -15,6 +15,7 @@ Set parameters under `opencv_build:` (Windows) or `mac_opencv_build:` (macOS).
 | `build_tool` | `ninja` | Windows: `msbuild` (VS 2022 generator); macOS: `make` |
 | `compiler` | Windows: `clang-cl`; macOS: `apple-clang` | Windows: `msvc`. Selecting a generator does not select a compiler. |
 | `warmup_loops`, `loops` | `0` warm-ups, `1` measured build per group | Independently choose nonnegative warm-ups and positive measured rounds. For example, `3` and `2` run **five** builds per group. |
+| `part_loops` | `0`: no instrumentation or extra builds | [Five-stack component comparison](BUILD-PARTS.md): collect separate diagnostic builds **after** ordinary scoring. |
 | `summary_stat` | `median` | `mean` for arithmetic mean. Select the same method before comparing jobs. |
 | `workspace_volume` | `default`: use the existing DUT workspace, without a filesystem assertion | Windows: `<drive-letter>-NTFS` or `<drive-letter>-ReFS` (case-insensitive, no colon). Mac: `APFS` requires the source and build on the same local APFS volume. |
 

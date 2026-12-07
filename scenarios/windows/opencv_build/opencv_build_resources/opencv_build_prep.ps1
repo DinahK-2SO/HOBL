@@ -4,6 +4,7 @@
 param(
     [string]$logFile = "",
     [string]$OpenCVVersion,
+    [switch]$Parts,
     [ValidateSet('aligned_workload', 'legacy')][string]$BuildConfig = 'aligned_workload',
     [ValidateSet('ninja', 'msbuild')][string]$BuildTool = 'ninja',
     [ValidateSet('clang-cl', 'msvc')][string]$Compiler = 'clang-cl',
@@ -17,7 +18,7 @@ if ($OpenCVVersion) {
     . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler
     $jobs = if ($BuildConfig -eq 'legacy') { 'default' } else { [Environment]::ProcessorCount }
     $workRoot = $workspace.root.Replace('\', '/')
-    cmake "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
+    cmake "-DPARTS=$($Parts.IsPresent)" "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
         "-DWORK_ROOT=$workRoot" "-DWORKSPACE_VOLUME=$WorkspaceVolume" `
         "-DCOMPILER=$Compiler" "-DARCH=$nativeArch" "-DJOBS=$jobs" -P (Join-Path $PSScriptRoot 'prepare.cmake')
     if ($LASTEXITCODE -ne 0) { throw " ERROR - OpenCV setup failed: $OpenCVVersion/$BuildConfig/$BuildTool/$Compiler/$nativeArch" }

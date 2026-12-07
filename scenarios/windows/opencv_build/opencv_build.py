@@ -10,6 +10,7 @@ import core.app_scenario
 from core.parameters import Params
 from scenarios.common.opencv_resources.deployment import capture_generated, prepare_groups, stage_resources
 from scenarios.common.opencv_resources.results import defaults, hobl_version, measure, settings
+from scenarios.common.opencv_resources.parts_study import collect_parts
 from datetime import datetime
 
 class OpencvBuild(core.app_scenario.Scenario):
@@ -42,11 +43,14 @@ class OpencvBuild(core.app_scenario.Scenario):
             self.createPrepStatusControlFile(self.prep_version)
 
         c = self.config
-        def configure(version):
+        def configure(version, parts=False):
             args = f"-OpenCVVersion {version} -BuildConfig {c['build_config']} -BuildTool {c['build_tool']} -Compiler {c['compiler']}"
+            if parts:
+                args += " -Parts"
             return self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_prep.ps1" {args} {placement}'])
 
         self.groups = prepare_groups(self, configure)
+        self.configure_version = configure
 
         # Call base class setUp() to dump config, call tool callbacks, and start measurment
         core.app_scenario.Scenario.setUp(self)
@@ -60,10 +64,12 @@ class OpencvBuild(core.app_scenario.Scenario):
                     f"-Phase {phase} -Loop {loop} -StartTime {start_time} "
                     f"-WorkspaceVolume {self.config['workspace_volume']}")
             return self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_run.ps1" {args}'],
-                              timeout=3600, expected_exit_code="")
+                              timeout=7200 if phase == 'parts' and self.config['build_tool'] == 'msbuild' else 3600,
+                              expected_exit_code="")
 
         measure(self.result_dir, self.module, self.testname, self.dut_ip, self.host_version,
                 self.config, self.groups, invoke, lambda group: capture_generated(self, group))
+        collect_parts(self, invoke)
 
     def tearDown(self):
         logging.info("Performing teardown.")

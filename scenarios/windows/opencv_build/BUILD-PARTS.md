@@ -1,0 +1,86 @@
+# Compare OpenCV Release build parts on Windows and macOS
+
+Use this diagnostic for OpenCV [5.x `8b5e515`](https://github.com/opencv/opencv/commit/8b5e51541d6ae89aa8a122558d86cec67301eeca)
+and `aligned_workload`. Three Windows rows against two Mac rows give six comparisons, not one pooled Mac baseline.
+Use the **same host checkout/stamp** on both devices. A timing difference between devices is not a compiler-only effect.
+
+## Run five separate rows
+
+Use one Windows device and one verified working volume for the three Windows rows. Replace `C-NTFS` in all three
+if another approved fixed volume is selected. Use one Mac, APFS, the same source, Release workload, loop counts and
+statistic. Preserve the native generator, architecture and compiler; the Windows LLVM row means **clang-cl**.
+Choose the same power state and cache policy, rotate same-device row order on repeats, and avoid concurrent jobs on one device.
+
+Each line is one complete HOBL parameter field. The initial setting collects one diagnostic sample, not a repeatability claim.
+
+```text
+global:module_name=cv5_mm opencv_build:opencv_version=8b5e51541d6ae89aa8a122558d86cec67301eeca opencv_build:build_config=aligned_workload opencv_build:build_tool=msbuild opencv_build:compiler=msvc opencv_build:workspace_volume=C-NTFS opencv_build:warmup_loops=1 opencv_build:loops=3 opencv_build:part_loops=1 opencv_build:summary_stat=median
+global:module_name=cv5_nm opencv_build:opencv_version=8b5e51541d6ae89aa8a122558d86cec67301eeca opencv_build:build_config=aligned_workload opencv_build:build_tool=ninja opencv_build:compiler=msvc opencv_build:workspace_volume=C-NTFS opencv_build:warmup_loops=1 opencv_build:loops=3 opencv_build:part_loops=1 opencv_build:summary_stat=median
+global:module_name=cv5_nc opencv_build:opencv_version=8b5e51541d6ae89aa8a122558d86cec67301eeca opencv_build:build_config=aligned_workload opencv_build:build_tool=ninja opencv_build:compiler=clang-cl opencv_build:workspace_volume=C-NTFS opencv_build:warmup_loops=1 opencv_build:loops=3 opencv_build:part_loops=1 opencv_build:summary_stat=median
+global:module_name=cv5_ma mac_opencv_build:opencv_version=8b5e51541d6ae89aa8a122558d86cec67301eeca mac_opencv_build:build_config=aligned_workload mac_opencv_build:build_tool=make mac_opencv_build:compiler=apple-clang mac_opencv_build:workspace_volume=APFS mac_opencv_build:warmup_loops=1 mac_opencv_build:loops=3 mac_opencv_build:part_loops=1 mac_opencv_build:summary_stat=median
+global:module_name=cv5_na mac_opencv_build:opencv_version=8b5e51541d6ae89aa8a122558d86cec67301eeca mac_opencv_build:build_config=aligned_workload mac_opencv_build:build_tool=ninja mac_opencv_build:compiler=apple-clang mac_opencv_build:workspace_volume=APFS mac_opencv_build:warmup_loops=1 mac_opencv_build:loops=3 mac_opencv_build:part_loops=1 mac_opencv_build:summary_stat=median
+```
+
+In addition to the [ordinary scenario prerequisites](README.md#choose-the-source-windows-and-macos), diagnostic DUTs need
+a runnable Python 3.8+ interpreter visible to CMake. MSBuild uses the installed VS 2022 MSBuild assemblies and Windows .NET
+Framework C# compiler for its event logger. No profiler installation, privileged trace or patch to OpenCV is needed.
+Allow disk space for a second build tree. With `part_loops=0` (the default) no additional tree or Python-on-DUT dependency is required.
+
+The original uninstrumented loops finish first; only the clean Release build command supplies their seconds.
+The diagnostic then configures a different build directory, checks source/tool/product identities and runs `part_loops` extra
+clean builds with the same version-program check. Increase `part_loops` equally on all rows for repeated part timings. An MSBuild
+round with batched sources needs **one more** clean build for file attribution. The extra time is outside the OpenCV score but inside
+the overall HOBL scenario: do not use these diagnostic jobs as battery, energy or whole-scenario performance baselines.
+
+## Compare the archives offline
+
+Keep each complete, extracted passing run together: `.PASS`, scenario CSV and all of `opencv_raw` (both scored and diagnostic
+groups). Each scored group contains `parts-index.json` binding the run and diagnostic loop digests. No DUT access is needed.
+From this HOBL checkout with Python 3.9+ on the analysis machine, pass the five run folders in **any order**, for example:
+
+```powershell
+python -m scenarios.common.opencv_resources.part_compare --output C:\study\parts-report `
+    C:\study\win-msbuild-msvc C:\study\win-ninja-msvc C:\study\win-ninja-clang `
+    C:\study\mac-make-clang C:\study\mac-ninja-clang
+```
+
+For **offline analysis only** the copy boundary is the complete `scenarios/common/opencv_resources` folder. Copy that
+folder to local disk, switch to its parent, and replace the module name above with `opencv_resources.part_compare`.
+No HOBL service, compiler, extra Python package or network is needed for analysis. Capture uses the native HOBL scenarios.
+Use a **new output directory** in approved storage. Old uninstrumented archives, a failing/incomplete group, a changed digest,
+a duplicate/missing stack or a mixed loop protocol are not accepted. The part study uses one explicitly verified volume per OS.
+
+| Output | How to read it |
+|---|---|
+| `all-parts.csv` | Windows seconds, Mac seconds, signed `delta_s = Windows - Mac`, and `delta_pct = 100 * delta_s / Mac`. Positive = Windows slower; negative = Windows faster. The Mac in that row is the denominator. Blank is not zero. File counts are configured occurrences and observed actions per diagnostic loop (semicolon-separated). |
+| `by-seconds.csv`, `by-percent.csv` | All positive comparable gaps sorted largest first **within each Windows/Mac pair and level**. A tiny Mac time can lead the percentage ranking but matter little in seconds. A zero Mac time gives no percentage; one-sided or unverified file work gets no delta or rank. |
+| `stacks.csv`, `timeline.csv` | Run/tool/volume/parallel-limit provenance; individual diagnostic actions with start/end seconds relative to that build, target and normalized source paths. Native and file-replay clocks are separate. |
+| `within-device.csv` | Same-device controls from the same five archives: Windows MSBuild vs Ninja at fixed MSVC, Windows MSVC vs clang-cl at fixed Ninja, and Mac Make vs Ninja at fixed Apple Clang. Deltas use the named reference, not the other device. |
+
+Each part is totaled **within each measured diagnostic loop** first. Then take the selected median or mean on each
+device separately and compare those two values; individual loop percentages are not averaged. Warm-ups never enter the score.
+
+**Elapsed time vs. accumulated work.** `scored wall` is the uninstrumented reference. `diagnostic wall` and `wall partition`
+use the instrumented build with native batching. Each instant is counted once: compile only, link/archive only, both, other
+observed, or no observed action. The last bucket includes uninstrumented work and observer/driver overhead, not proven idle time.
+The buckets add up within a round; medians of separate buckets need not add to the median wall time.
+
+`stage work` sums observed compile, static archive, link and custom action durations. `product work` groups link/archive by
+target. `target compile work` describes the generator's grouping; `module work` groups compiler inputs by their source directory
+even inside `opencv_world`. See both **all observed** work and the sum over **matched files only**. Source matching uses
+root-relative path, language, occurrence count and, where applicable, generated-content hashes. Compiler flags, SDKs and
+preprocessed inputs can still differ; inspect the [archived compile groups](README.md#compare-the-same-work).
+Work seconds overlap and include waits; they are neither CPU seconds nor seconds of critical-path delay.
+
+Make and Ninja time their compile/link/custom rule commands, including archive creation and indexing; the Python launcher adds
+diagnostic overhead. MSBuild records selected C++ task intervals, which also include task setup. A multi-source CL task remains
+one task in the native timeline. For file timings only, the second build makes the existing object filenames explicit so MSBuild
+can issue separate CL tasks; it verifies the source membership and **never divides batch time by the file count**. Residual batches
+or unmapped inputs stay unassigned. Different backends can expose different custom work; do not treat missing events as zero.
+
+Start with wall partitions, then look at large matched module/file gaps in seconds **and** percentages. Confirm a repeatable
+candidate with its real compiler command and an uninstrumented full build. For a shortlisted translation unit, keep its
+defines, includes, PCH and optimization settings; use [MSVC Build Insights](https://learn.microsoft.com/cpp/build-insights/reference/sdk/event-table)
+or Apple Clang's `-ftime-trace` if supported by that device and toolset. Those events have different definitions: do not
+subtract them as equivalent compiler passes. For an arbitrary code block, alternate equivalent A/B source variants with
+an A/A noise control. Neither per-line times nor the build dependency critical path are derived from this report.

@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^([45]\.x|[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?|[0-9a-f]{40})$')][string]$OpenCVVersion,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{16}$')][string]$Group,
-    [Parameter(Mandatory)][ValidateSet('warmup', 'measured')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('warmup', 'measured', 'parts')][string]$Phase,
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$Loop,
     [ValidatePattern('^(default|[A-Z]-(NTFS|ReFS))$')][string]$WorkspaceVolume = 'default',
     [string]$logFile = "",
@@ -77,6 +77,7 @@ foreach ($line in Get-Content -LiteralPath "$raw\configuration.txt") {
 if (-not $config.vs_instance -or $config.workspace_volume -ne $WorkspaceVolume) {
     throw "Missing VS instance or mismatched workspace in prepared group $Group. Repeat prep."
 }
+if (($Phase -eq 'parts') -ne [bool]$config.parts_python) { throw 'Diagnostic and scored build trees must not be mixed.' }
 if ([IO.Path]::GetFileName($config.cmake_executable) -ne 'cmake.exe' -or
     [IO.Path]::GetFileName($config.git_executable) -ne 'git.exe') {
     throw "Invalid prepared CMake or Git executable for $Group. Repeat prep."
@@ -154,7 +155,12 @@ Write-RunPhaseMarker "phase.run_prep.end"
 Write-RunPhaseMarker "phase.run_build.start"
 
 $buildDuration = Measure-Command {
-    & $config.cmake_executable --build . --config Release @buildArgs *> $buildLog
+    if ($Phase -eq 'parts') {
+        & $config.parts_python (Join-Path $PSScriptRoot 'part_build.py') build $config.cmake_executable $config.builder `
+            $config.build_tool $parallel "$raw\${prefix}_actions.json" $Group $Commit $Loop *> $buildLog
+    } else {
+        & $config.cmake_executable --build . --config Release @buildArgs *> $buildLog
+    }
 }
 if ($lastexitcode -ne 0) {
     " ERROR - cmake build failed. See $buildLog for details." | log
@@ -226,6 +232,10 @@ Add-Content -Path $traceFile -Value $traceContent -Encoding UTF8
 
 "-- opencv_build_run completed ($nativeArch version)" | log
 Write-RunPhaseMarker "phase.run_results.end"
-"HOBL_OPENCV_LOOP=" + (@{status='passed'; seconds=$buildTime} | ConvertTo-Json -Compress)
+$receipt = @{status='passed'; seconds=$buildTime}
+if ($Phase -eq 'parts') {
+    $receipt.parts_sha256 = (Get-FileHash -LiteralPath "$raw\${prefix}_actions.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+"HOBL_OPENCV_LOOP=" + ($receipt | ConvertTo-Json -Compress)
 
 Exit 0
