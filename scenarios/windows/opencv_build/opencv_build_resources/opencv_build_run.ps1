@@ -9,7 +9,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$Loop,
     [ValidatePattern('^(default|[A-Z]-(NTFS|ReFS))$')][string]$WorkspaceVolume = 'default',
     [string]$logFile = "",
-    [string]$startTime = (Get-Date).ToString("o")
+    [string]$startTime = (Get-Date).ToString("o"),
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedClangHash
 )
 
 $binDir = Split-Path $PSScriptRoot -Parent
@@ -84,6 +85,18 @@ if ([IO.Path]::GetFileName($config.cmake_executable) -ne 'cmake.exe' -or
 $compilers = @((Get-Content -LiteralPath "$raw\toolchains.json" -Raw | ConvertFrom-Json).toolchains |
     Where-Object { $_.language -in 'C','CXX' } | ForEach-Object { $_.compiler.path })
 if ($compilers.Count -ne 2) { throw "Missing prepared C/C++ toolchains for $Group. Repeat prep." }
+if ($ExpectedClangHash -or $config.pinned_clang_cl) {
+    if (-not $config.pinned_clang_cl -or $config.pinned_clang_sha256 -ne $ExpectedClangHash) {
+        throw 'Missing or inconsistent pinned compiler receipt. Repeat prep.'
+    }
+    $pinned = [IO.Path]::GetFullPath($config.pinned_clang_cl)
+    foreach ($tool in $compilers) {
+        if ([IO.Path]::GetFullPath($tool) -ne $pinned) { throw "Prepared compiler is not the pinned clang-cl: $tool" }
+    }
+    if ((Get-FileHash -LiteralPath $pinned -Algorithm SHA256).Hash -ne $config.pinned_clang_sha256) {
+        throw "Pinned clang-cl changed since prep: $pinned"
+    }
+}
 $preparedDirs = foreach ($tool in (@($config.cmake_executable, $config.git_executable, $config.builder) + $compilers)) {
     if (-not $tool -or -not [IO.Path]::IsPathFullyQualified($tool) -or -not (Test-Path -LiteralPath $tool -PathType Leaf)) {
         throw "Prepared OpenCV tool '$tool' is unavailable for $Group. Repeat prep."

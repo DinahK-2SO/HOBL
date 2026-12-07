@@ -24,6 +24,9 @@ def defaults(params, module, windows):
         ('summary_stat', 'median', 'Primary statistic over valid measured builds: median or mean'),
     ):
         params.setDefault(module, key, value, desc=desc)
+    if windows:
+        params.setDefault(module, 'llvm_root', 'default', desc=(
+            'Windows Ninja + clang-cl: default discovery or a local DUT directory containing bin/clang-cl.exe'))
     params.setDefault(module, 'workspace_volume', 'default', desc=(
         'default, or <DUT drive letter>-<filesystem>, e.g. D-NTFS or R-ReFS (local fixed drives only)' if windows else
         'default, or APFS to require and record one local APFS source/build volume'))
@@ -52,12 +55,22 @@ def settings(get, windows):
         volume = letter.upper() + '-' + ('NTFS' if filesystem.upper() == 'NTFS' else 'ReFS')
     elif not windows and volume not in ('default', 'APFS'):
         raise ValueError(f'workspace_volume={volume!r}: expected default or APFS.')
-    return dict(versions=selected_versions(get('opencv_version')), workspace_volume=volume,
+    config = dict(versions=selected_versions(get('opencv_version')), workspace_volume=volume,
                 build_config=choice('build_config', ('aligned_workload', 'legacy')),
                 build_tool=choice('build_tool', ('ninja', 'msbuild') if windows else ('ninja', 'make')),
                 compiler=choice('compiler', ('clang-cl', 'msvc') if windows else ('apple-clang',)),
                 warmup_loops=count('warmup_loops', 0), loops=count('loops', 1),
                 summary_stat=choice('summary_stat', ('median', 'mean')))
+    if windows and get('llvm_root') != 'default':
+        root = get('llvm_root').replace('\\', '/').rstrip('/')
+        if (config['build_tool'], config['compiler']) != ('ninja', 'clang-cl'):
+            raise ValueError('llvm_root requires the Windows ninja + clang-cl combination.')
+        # This value crosses a quoted RPC command line and a CMake list.
+        if (not re.fullmatch(r'[A-Za-z]:/(?:[A-Za-z0-9 _().-]+/)*[A-Za-z0-9 _().-]+', root) or
+                any(part.endswith(('.', ' ')) for part in root[3:].split('/'))):
+            raise ValueError('llvm_root must be an absolute DUT drive path to an LLVM installation directory.')
+        config['llvm_root'] = root
+    return config
 
 
 def hobl_version():

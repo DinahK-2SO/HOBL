@@ -155,6 +155,35 @@ cmake_language(DEFER CALL record_options)
         with self.assertRaises(ValueError):
             selected_versions('../4.x')
 
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('pwsh'), 'Windows PowerShell Core required')
+    def test_pinned_driver_replaced_before_replay(self):
+        # The hash guard runs before the build tools or executable are invoked.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resources = root / 'hobl_bin' / 'scenario'
+            resources.mkdir(parents=True)
+            script = 'opencv_build_run.ps1'
+            source = Path(__file__).resolve().parents[2] / 'windows/opencv_build/opencv_build_resources'
+            shutil.copyfile(source / script, resources / script)
+            group = 'a' * 16
+            raw = root / 'hobl_data' / 'opencv_raw' / group
+            raw.mkdir(parents=True)
+            exe = root / 'test tools' / 'bin' / 'clang-cl.exe'
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b'changed content')
+            digest = hashlib.sha256(b'prepared content').hexdigest()
+            (raw / 'configuration.txt').write_text(
+                f'vs_instance=fixture\nworkspace_volume=default\ncmake_executable=cmake.exe\n'
+                f'git_executable=git.exe\npinned_clang_cl={exe}\npinned_clang_sha256={digest}\n')
+            (raw / 'toolchains.json').write_text(json.dumps({'toolchains': [
+                {'language': lang, 'compiler': {'path': str(exe)}} for lang in ('C', 'CXX')]}))
+            p = subprocess.run(['pwsh', '-NoProfile', '-File', resources / script, '-OpenCVVersion', '5.x',
+                                '-Commit', 'b' * 40, '-Group', group, '-Loop', '1', '-Phase', 'measured',
+                                '-ExpectedClangHash', digest], capture_output=True, text=True, errors='replace')
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('Pinned clang-cl changed since prep', p.stderr)
+            self.assertFalse((raw / 'measured_1_build.log').exists())
+
     @unittest.skipUnless(os.name == 'nt' or platform.system() == 'Darwin', 'Windows or macOS DUT tools required')
     def test_fetch_configure_and_replay(self):
         # A real local Git remote and tiny CMake build; no installs, GitHub or lab equipment.
@@ -181,12 +210,13 @@ cmake_language(DEFER CALL record_options)
                 return subprocess.run(cmd, cwd=origin, env={**env, **extra_env}, capture_output=True,
                                       text=True, errors='replace', check=check)
 
-            def prep(version, tool=None, compiler=None, recipe=None, success=True, volume=None, extra_env=None):
+            def prep(version, tool=None, compiler=None, recipe=None, success=True, volume=None, extra_env=None,
+                     llvm_root=None):
                 if win:
                     cmd = [shutil.which('pwsh'), '-NoProfile', '-File', resources / (module + '_prep.ps1'),
                            '-OpenCVVersion', version]
                     for flag, value in (('-BuildTool', tool), ('-Compiler', compiler), ('-BuildConfig', recipe),
-                                        ('-WorkspaceVolume', volume)):
+                                        ('-WorkspaceVolume', volume), ('-LlvmRoot', llvm_root)):
                         if value is not None:
                             cmd.extend((flag, value))
                 else:
@@ -195,7 +225,7 @@ cmake_language(DEFER CALL record_options)
                 p = run(*cmd, check=False, **(extra_env or {}))
                 self.assertEqual(p.returncode == 0, success, p.stdout + p.stderr)
                 if success:
-                    return prepared_group(p.stdout)
+                    return prepared_group(p.stdout, pinned_llvm=llvm_root is not None)
                 self.assertNotIn('HOBL_OPENCV_COMMIT=', p.stdout)
                 return p.stdout + p.stderr
 
@@ -273,6 +303,15 @@ cmake_language(DEFER CALL record_options)
                 builds += [prep(original, compiler='msvc'),
                            prep(original, tool='msbuild', extra_env={'PATH': minimal_path, 'LLVMInstallDir': str(clang.parent.parent)})]
                 self.assertEqual(len({g['group'] for g in builds}), 4)
+                self.assertIn('Missing pinned compiler', prep(original, llvm_root=root / 'absent', success=False))
+                shadow = root / 'shadow'
+                shadow.mkdir()
+                (shadow / 'clang-cl.exe').write_bytes(b'Not a compiler')
+                pinned = prep(original, llvm_root=clang.parent.parent,
+                              extra_env={'PATH': str(shadow) + os.pathsep + os.environ['PATH']})
+                self.assertNotEqual(pinned['group'], primary['group'])
+                self.assertEqual(pinned['clang_cl_sha256'], hashlib.sha256(clang.read_bytes()).hexdigest())
+                builds.append(pinned)
                 drive = root.drive[0].upper()
                 fs = run('pwsh', '-NoProfile', '-Command', f'(Get-Volume -DriveLetter {drive}).FileSystem').stdout.strip()
                 if fs in ('NTFS', 'ReFS'):
@@ -289,6 +328,11 @@ cmake_language(DEFER CALL record_options)
                            '-Phase', 'measured', '-Loop', '1']
                     if fs in ('NTFS', 'ReFS') and g == placed:
                         cmd.extend(('-WorkspaceVolume', volume))
+                    if g == pinned:
+                        cmd.extend(('-ExpectedClangHash', pinned['clang_cl_sha256']))
+                        wrong_pin = run(*cmd[:-1], '0' * 64, check=False)
+                        self.assertNotEqual(wrong_pin.returncode, 0)
+                        self.assertIn('pinned compiler receipt', wrong_pin.stderr)
                 else:
                     cmd = ['zsh', resources / (module + '_run.sh'), original, original, g['group'], 'measured', '1']
                 if win:

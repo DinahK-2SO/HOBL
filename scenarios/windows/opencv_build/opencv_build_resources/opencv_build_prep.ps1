@@ -7,17 +7,19 @@ param(
     [ValidateSet('aligned_workload', 'legacy')][string]$BuildConfig = 'aligned_workload',
     [ValidateSet('ninja', 'msbuild')][string]$BuildTool = 'ninja',
     [ValidateSet('clang-cl', 'msvc')][string]$Compiler = 'clang-cl',
-    [ValidatePattern('^(default|[A-Z]-(NTFS|ReFS))$')][string]$WorkspaceVolume = 'default'
+    [ValidatePattern('^(default|[A-Z]-(NTFS|ReFS))$')][string]$WorkspaceVolume = 'default',
+    [string]$LlvmRoot
 )
 
 $workspaceScript = Join-Path $PSScriptRoot 'Get-OpenCvWorkspace.ps1'
 if ($OpenCVVersion) {
     $ErrorActionPreference = 'Stop'
     $workspace = & $workspaceScript -WorkspaceVolume $WorkspaceVolume -OpenCVVersion $OpenCVVersion
-    . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler
+    . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler -LlvmRoot $LlvmRoot
     $jobs = if ($BuildConfig -eq 'legacy') { 'default' } else { [Environment]::ProcessorCount }
     $workRoot = $workspace.root.Replace('\', '/')
     cmake "-DVERSION_LABEL=$OpenCVVersion" "-DBUILD_CONFIG=$BuildConfig" "-DBUILD_TOOL=$BuildTool" `
+        "-DHOBL_CLANG_CL:FILEPATH=$pinnedClang" `
         "-DWORK_ROOT=$workRoot" "-DWORKSPACE_VOLUME=$WorkspaceVolume" `
         "-DCOMPILER=$Compiler" "-DARCH=$nativeArch" "-DJOBS=$jobs" -P (Join-Path $PSScriptRoot 'prepare.cmake')
     if ($LASTEXITCODE -ne 0) { throw " ERROR - OpenCV setup failed: $OpenCVVersion/$BuildConfig/$BuildTool/$Compiler/$nativeArch" }

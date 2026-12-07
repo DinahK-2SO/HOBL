@@ -44,6 +44,8 @@ class OpencvBuild(core.app_scenario.Scenario):
         c = self.config
         def configure(version):
             args = f"-OpenCVVersion {version} -BuildConfig {c['build_config']} -BuildTool {c['build_tool']} -Compiler {c['compiler']}"
+            if 'llvm_root' in c:
+                args += f' -LlvmRoot "{c["llvm_root"]}"'
             return self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_prep.ps1" {args} {placement}'])
 
         self.groups = prepare_groups(self, configure)
@@ -59,6 +61,8 @@ class OpencvBuild(core.app_scenario.Scenario):
             args = (f"-OpenCVVersion {ref} -Commit {group['opencv_commit']} -Group {group['group']} "
                     f"-Phase {phase} -Loop {loop} -StartTime {start_time} "
                     f"-WorkspaceVolume {self.config['workspace_volume']}")
+            if 'llvm_root' in self.config:
+                args += f" -ExpectedClangHash {group['clang_cl_sha256']}"
             return self._call(["pwsh", f'-NoProfile -File "{self.target}\\{self.module}_run.ps1" {args}'],
                               timeout=3600, expected_exit_code="")
 
@@ -77,4 +81,3 @@ class OpencvBuild(core.app_scenario.Scenario):
             self._kill("pwsh.exe")
         except:
             pass
-

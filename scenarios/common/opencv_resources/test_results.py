@@ -70,6 +70,19 @@ def collect(directory, win, cfg, inputs, inventory=None, model=None, hashes=None
 
 
 class ResultsTests(unittest.TestCase):
+    def test_explicit_llvm_root(self):
+        self.assertNotIn('llvm_root', configuration(True))
+        self.assertNotIn('llvm_root', configuration(False))
+        self.assertEqual(configuration(True, llvm_root='C:\\Program Files\\LLVM\\')['llvm_root'],
+                         'C:/Program Files/LLVM')
+        for root in ('relative', 'C:tools', 'C:/llvm/../other', 'C:/a";echo', 'C:/a%PATH%',
+                     'C:/a;b', '//server/share/tool', 'C:/'):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, 'llvm_root'):
+                configuration(True, llvm_root=root)
+        for mode in ({'compiler': 'msvc'}, {'build_tool': 'msbuild'}):
+            with self.assertRaisesRegex(ValueError, 'ninja \\+ clang-cl'):
+                configuration(True, llvm_root='C:/Tools/LLVM', **mode)
+
     def test_records_host_version_stamp_or_unknown(self):
         with patch('builtins.open', mock_open(read_data='build-7-g1234567\n')) as stamp:
             self.assertEqual(hobl_version(), 'build-7-g1234567')

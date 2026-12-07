@@ -40,7 +40,7 @@ def prepare_groups(scenario, invoke):
     versions = scenario.config['versions']
     try:
         for ref in versions:
-            groups[ref] = prepared_group(invoke(ref))
+            groups[ref] = prepared_group(invoke(ref), pinned_llvm='llvm_root' in scenario.config)
     finally:
         if len(groups) != len(versions):
             scenario._copy_data_from_remote(scenario.result_dir)

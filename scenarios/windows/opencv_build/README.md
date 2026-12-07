@@ -14,6 +14,7 @@ Set parameters under `opencv_build:` (Windows) or `mac_opencv_build:` (macOS).
 | `build_config` | `aligned_workload` on both platforms: build `opencv_world` and examples | `legacy`: the platform-specific historical build options |
 | `build_tool` | `ninja` | Windows: `msbuild` (VS 2022 generator); macOS: `make` |
 | `compiler` | Windows: `clang-cl`; macOS: `apple-clang` | Windows: `msvc`. Selecting a generator does not select a compiler. |
+| `llvm_root` | Windows: `default` (normal tool discovery) | With Ninja + `clang-cl`, select a local installation on the DUT. Its `bin\clang-cl.exe` is required. |
 | `warmup_loops`, `loops` | `0` warm-ups, `1` measured build per group | Independently choose nonnegative warm-ups and positive measured rounds. For example, `3` and `2` run **five** builds per group. |
 | `summary_stat` | `median` | `mean` for arithmetic mean. Select the same method before comparing jobs. |
 | `workspace_volume` | `default`: use the existing DUT workspace, without a filesystem assertion | Windows: `<drive-letter>-NTFS` or `<drive-letter>-ReFS` (case-insensitive, no colon). Mac: `APFS` requires the source and build on the same local APFS volume. |
@@ -85,6 +86,23 @@ staged even when installation is cached. Each build process reuses the CMake,
 Git, builder and compiler locations from prep. If a tool moved, repeat prep.
 Native LLVM measurements require a compiler executable for the DUT's own
 architecture; producing ARM64 objects alone does not establish that.
+
+To compare LLVM distributions, provision separate installation directories on
+the Windows DUT before the run. For each row, use the same OpenCV SHA, Ninja,
+volume and loop counts; vary only `llvm_root` and the report name. For example:
+
+```text
+opencv_build:build_tool=ninja opencv_build:compiler=clang-cl opencv_build:llvm_root=C:\Toolchains\LLVM-stock
+opencv_build:build_tool=ninja opencv_build:compiler=clang-cl opencv_build:llvm_root=C:\Toolchains\LLVM-optimized
+```
+
+Set an explicit root on the control row too. These paths are examples, not
+install instructions. Pinning does not modify the global PATH or install LLVM;
+both C and C++ must resolve to the requested driver. Each round and the results
+CSV record the root, compiler version and `clang_cl_sha256`. Each loop checks
+the driver against the setup receipt before timing. A driver hash identifies
+the executable, not the entire distribution; keep the package hash as well.
+Use builds of the same LLVM revision when isolating PGO or LTO.
 
 For each passing row, retain the job/run identifier, HOBL version label, actual OpenCV SHA,
 `.PASS`, `<scenario>_results.csv` and `opencv_raw` in the authorized results

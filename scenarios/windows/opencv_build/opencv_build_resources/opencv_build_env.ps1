@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 # Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-param([string]$BuildTool, [string]$Compiler, [string]$PreparedInstance)
+param([string]$BuildTool, [string]$Compiler, [string]$PreparedInstance, [string]$LlvmRoot)
 
 # Prep and each measured loop run in separate RPC processes. Ninja needs the VS
 # headers, libraries, SDK and tools in both, not just during installation.
@@ -23,6 +23,14 @@ if (Test-Path -LiteralPath $pin) {
     if ($LASTEXITCODE -ne 0 -or -not $vs) { throw "Missing VS 2022 native C++ tools for $nativeArch." }
 }
 $vs = $vs.TrimEnd('\')
+$pinnedClang = if ($LlvmRoot) {
+    if ($BuildTool -ne 'ninja' -or $Compiler -ne 'clang-cl' -or -not [IO.Path]::IsPathFullyQualified($LlvmRoot)) {
+        throw 'An explicit LLVM installation requires Windows Ninja + clang-cl and an absolute DUT path.'
+    }
+    $exe = Join-Path $LlvmRoot 'bin\clang-cl.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing pinned compiler: $exe" }
+    (Get-Item -LiteralPath $exe).FullName
+}
 $requestedLlvm = if ($Compiler -eq 'clang-cl' -and $env:LLVMInstallDir) {
     [IO.Path]::Combine($env:LLVMInstallDir, 'bin')
 }
@@ -58,6 +66,10 @@ if ($requestedLlvm -and $BuildTool -eq 'msbuild') {
 $required = @('git', 'cmake', $(if ($BuildTool -eq 'ninja') { 'ninja' } else { 'MSBuild' }),
     $(if ($Compiler -eq 'msvc') { 'cl' } else { 'clang-cl' }))
 $missing = foreach ($name in $required) {
+    if ($pinnedClang -and $name -eq 'clang-cl') {
+        Write-Host "OpenCV clang-cl = $pinnedClang (pinned)"
+        continue
+    }
     $tool = Get-Command "$name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $tool) { $name }
     elseif ($name -in 'cl','MSBuild' -and -not $tool.Source.StartsWith("$vs\", [StringComparison]::OrdinalIgnoreCase)) {
