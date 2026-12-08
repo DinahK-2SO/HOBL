@@ -39,10 +39,30 @@ def msbuild_logger(builder, temp):
     framework = Path(os.environ['SystemRoot']) / 'Microsoft.NET' / 'Framework' / 'v4.0.30319'
     logger = temp / 'PartLogger.dll'
     events = temp / 'tasks.jsonl'
+    receipt = temp / 'framework-path.txt'
+    subprocess.run([builder, str(HERE / 'PartLogger.proj'), '/nologo', '/v:quiet', '/t:ResolveLoggerFramework',
+                    '/p:ReferenceFile=' + str(receipt)], check=True)
+    reference = Path(receipt.read_text(encoding='utf-8-sig').strip())
+    if not reference.is_absolute() or reference.name.lower() != 'microsoft.build.framework.dll' or not reference.is_file():
+        raise ValueError(f'{builder} reported an unusable ILogger assembly: {reference}')
+    print(f'OpenCV MSBuild logger reference: {reference}', flush=True)
     subprocess.run([str(framework / 'csc.exe'), '/nologo', '/target:library', '/out:' + str(logger),
-                    '/reference:' + str(Path(builder).parent / 'Microsoft.Build.Framework.dll'),
+                    '/reference:' + str(reference),
                     '/reference:System.Web.Extensions.dll', str(HERE / 'PartLogger.cs')], check=True)
-    return ['--', '/verbosity:diagnostic', '/consoleloggerparameters:ErrorsOnly', f'/logger:PartLogger,{logger};{events}']
+    return ['/verbosity:diagnostic', '/consoleloggerparameters:ErrorsOnly', f'/logger:PartLogger,{logger};{events}']
+
+
+def check_msbuild_logger(builder):
+    with tempfile.TemporaryDirectory(prefix='hobl-parts-check-') as tmp:
+        temp = Path(tmp)
+        flags = msbuild_logger(builder, temp)
+        subprocess.run([builder, str(HERE / 'PartLogger.proj'), '/nologo', '/t:CheckLogger', *flags], check=True)
+        with (temp / 'tasks.jsonl').open(encoding='utf-8') as stream:
+            events = [json.loads(line) for line in stream]
+        if not any(e['role'] == 'custom' and e['target'] == 'PartLogger' and e['end'] >= e['start'] for e in events):
+            raise ValueError(f'{builder} did not record the preflight Exec task with the diagnostic logger')
+    print('OpenCV MSBuild logger preflight passed.', flush=True)
+    return 0
 
 
 def observe(cmd, tool, temp):
@@ -72,7 +92,7 @@ def build(cmake, builder, tool, jobs, archive, group, commit, loop):
     with tempfile.TemporaryDirectory(prefix='hobl-parts-', dir='.') as tmp:
         temp = Path(tmp).resolve()
         if tool == 'msbuild':
-            cmd.extend(msbuild_logger(builder, temp))
+            cmd.extend(['--', *msbuild_logger(builder, temp)])
         elif tool not in ('ninja', 'make'):
             raise ValueError(f'Unexpected diagnostic generator: {tool}')
         data = observe(cmd, tool, temp)
@@ -93,5 +113,5 @@ def build(cmake, builder, tool, jobs, archive, group, commit, loop):
 
 
 if __name__ == '__main__':
-    result = {'action': action, 'build': build}[sys.argv[1]](*sys.argv[2:])
+    result = {'action': action, 'build': build, 'check-msbuild': check_msbuild_logger}[sys.argv[1]](*sys.argv[2:])
     sys.exit(128 - result if result < 0 else result)

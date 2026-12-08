@@ -26,8 +26,9 @@ a runnable Python 3.8+ interpreter in the **DUT execution account**. Before any 
 scenario probes Python on the DUT. If CMake cannot use the normal interpreter or finds a shim, it tries the existing
 pyenv-win selection (`pyenv which python`) and verifies the real `sys.executable`. Diagnostic prep and run use that absolute
 executable across RPCs; the probe does not install Python, change PATH or change pyenv's global version. Host reporting Python
-is separate. MSBuild uses the installed VS 2022 MSBuild assemblies and Windows .NET
-Framework C# compiler for its event logger. No profiler installation, privileged trace or patch to OpenCV is needed.
+is separate. For MSBuild, preflight also asks the selected VS 2022 MSBuild host for its loaded logger contract,
+compiles the logger with the Windows .NET Framework C# compiler, and checks that this host actually records a task.
+The host executable and its managed assembly need not share a directory. No profiler installation, privileged trace or patch to OpenCV is needed.
 Allow disk space for a second build tree. With `part_loops=0` (the default) no additional tree or Python-on-DUT dependency is required.
 
 The original uninstrumented loops finish first; only the clean Release build command supplies their seconds.

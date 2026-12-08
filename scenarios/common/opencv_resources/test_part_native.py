@@ -52,6 +52,22 @@ class WindowsPartsPython(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('HOBL_TEST_GENERATOR'), 'opt-in native CMake fixture')
 class NativeParts(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt' and os.environ.get('HOBL_TEST_GENERATOR') == 'Visual Studio 17 2022',
+                         'native MSBuild required')
+    def test_logger_uses_selected_host_with_no_adjacent_framework_dll(self):
+        msbuild = shutil.which('msbuild')
+        self.assertIsNotNone(msbuild)
+        with tempfile.TemporaryDirectory(prefix='parts shared contract ') as tmp:
+            host = Path(tmp) / 'Bin' / 'arm64'
+            host.mkdir(parents=True)
+            # A forwarding test host exercises the split layout without editing a VS installation.
+            entry = host / 'MSBuild.cmd'
+            entry.write_text('@echo off\n"%s" %%*\nexit /b %%errorlevel%%\n' % msbuild)
+            result = subprocess.run([sys.executable, str(part_build.HERE / 'part_build.py'), 'check-msbuild', str(entry)],
+                                    text=True, errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn('OpenCV MSBuild logger preflight passed.', result.stdout)
+
     def test_build_real_objects_and_replay_the_timeline(self):
         generator = os.environ['HOBL_TEST_GENERATOR']
         tool = {'Ninja': 'ninja', 'Unix Makefiles': 'make', 'Visual Studio 17 2022': 'msbuild'}[generator]
@@ -157,6 +173,8 @@ install(TARGETS opencv_version DESTINATION bin)
                 output = run(args)
                 group = prepared_group(output)
                 groups.append(group)
+                self.assertEqual('OpenCV MSBuild logger preflight passed.' in output,
+                                 phase == 'measured' and tool == 'msbuild')
                 if phase == 'measured' and windows:
                     pinned_python = prepared_parts_python(output)
                     del env['VIRTUAL_ENV']

@@ -19,8 +19,8 @@ if ($OpenCVVersion) {
     $workspace = & $workspaceScript -WorkspaceVolume $WorkspaceVolume -OpenCVVersion $OpenCVVersion
     . (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $BuildTool -Compiler $Compiler
     if ($CheckPartsPython) {
-        cmake -P (Join-Path $PSScriptRoot 'parts-python.cmake')
-        if ($LASTEXITCODE -ne 0) { throw 'OpenCV attribution Python preflight failed on the Windows DUT.' }
+        cmake "-DBUILD_TOOL=$BuildTool" -P (Join-Path $PSScriptRoot 'parts-python.cmake')
+        if ($LASTEXITCODE -ne 0) { throw 'OpenCV attribution tool preflight failed on the Windows DUT. See the preceding diagnostic.' }
     }
     $jobs = if ($BuildConfig -eq 'legacy') { 'default' } else { [Environment]::ProcessorCount }
     $workRoot = $workspace.root.Replace('\', '/')

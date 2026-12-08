@@ -42,6 +42,11 @@ endfunction()
 
 hobl_parts_python(Python3_EXECUTABLE)
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    if(BUILD_TOOL STREQUAL "msbuild")
+        find_program(parts_msbuild MSBuild REQUIRED)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/part_build.py" check-msbuild "${parts_msbuild}"
+            COMMAND_ERROR_IS_FATAL ANY)
+    endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "HOBL_OPENCV_PART_PYTHON=${Python3_EXECUTABLE}"
         COMMAND_ERROR_IS_FATAL ANY)
 endif()
