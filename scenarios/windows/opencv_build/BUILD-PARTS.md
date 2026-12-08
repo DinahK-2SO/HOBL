@@ -39,6 +39,8 @@ the overall HOBL scenario: do not use these diagnostic jobs as battery, energy o
 
 ## Compare the archives offline
 
+For a separate Windows power-policy A/B experiment, see [Optional PM22 PPM A/B](#optional-pm22-ppm-ab) below.
+
 Keep each complete, extracted passing run together: `.PASS`, scenario CSV and all of `opencv_raw` (both scored and diagnostic
 groups). Each scored group contains `parts-index.json` binding the run and diagnostic loop digests. No DUT access is needed.
 From this HOBL checkout with Python 3.9+ on the analysis machine, pass the five run folders in **any order**, for example:
@@ -89,3 +91,36 @@ defines, includes, PCH and optimization settings; use [MSVC Build Insights](http
 or Apple Clang's `-ftime-trace` if supported by that device and toolset. Those events have different definitions: do not
 subtract them as equivalent compiler passes. For an arbitrary code block, alternate equivalent A/B source variants with
 an A/A noise control. Neither per-line times nor the build dependency critical path are derived from this report.
+
+## Optional PM22 PPM A/B
+
+The five baseline rows above are unchanged. This branch includes the opt-in Windows tool from
+[microsoft/HOBL#255](https://github.com/microsoft/HOBL/pull/255) at
+[`64d7149`](https://github.com/microsoft/HOBL/commit/64d714979fdad7b92f180a01559ee99c9cab01d3),
+with a corrected short-thread GUID and separate scheme/overlay recovery. Use the same host checkout for both arms.
+Copy **one** Windows build row twice into separate approved AC runs, give the two rows different
+`global:module_name` values (for example `cv5_mm_a` and `cv5_mm_b`), and append the respective parameter line:
+
+```text
+global:tools=+power_mode power_mode:mode="best performance"
+global:tools=+power_mode power_mode:mode="best performance" global:tools=+ppm_tune
+```
+
+The first line is A (Best Performance, no tuning); the second is B (same mode plus PPM).
+`+` appends to the normal tool list. On a dedicated PM22 window, keep source, toolchain,
+volume, cache and loops fixed, avoid concurrent DUT users and alternate order across repeats.
+Keep this comparison separate from the five-stack matrix. The tool does nothing on Mac.
+
+B requests `ppm_tune:cp_min_cores=100 ppm_tune:epp=0 ppm_tune:sched_policy=2` by default.
+These are a **combined AC treatment**, not a parking-only test; the three parameters may be overridden.
+Before accepting a B sample, check `PPM BEFORE`, `PPM FINAL` and `PPM RESTORED` in the log and
+the paired `ppm_*.txt` (base and Best Performance overlay values) and `parked_*.txt` snapshots
+in the result's `ppm_tune` directory. Snapshots do not establish continuous parking or CPU use.
+
+The helper changes only pre-existing AC values. It preserves inherited/absent overlay entries,
+restores each layer's **own** original values, and verifies readback; it does not install tools,
+reboot, or write DC indices. On partial failure it attempts rollback. The recovery journal
+`ppm_tune_saved_state.json` in the DUT executable directory is separate from results and survives
+their cleanup. If restoration fails, keep the journal, stop the experiment and use HOBL cleanup or
+the staged `ppm_tune.ps1 -Action Restore` on that same DUT before any new run. Do not start a
+baseline or delete the journal to work around an incomplete restore.
