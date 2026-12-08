@@ -87,20 +87,24 @@ def observe(cmd, tool, temp):
     return dict(unit='us', wall=wall, events=sorted(events, key=lambda e: (e['start'], e['end'])))
 
 
-def build(cmake, builder, tool, jobs, archive, group, commit, loop):
+def build(cmake, builder, tool, jobs, archive, group, commit, loop, *msbuild_args):
+    if msbuild_args and tool != 'msbuild':
+        raise ValueError('MSBuild arguments require the MSBuild generator')
     cmd = [cmake, '--build', '.', '--config', 'Release', '--parallel', jobs]
     with tempfile.TemporaryDirectory(prefix='hobl-parts-', dir='.') as tmp:
         temp = Path(tmp).resolve()
         if tool == 'msbuild':
-            cmd.extend(['--', *msbuild_logger(builder, temp)])
+            cmd.extend(['--', *msbuild_logger(builder, temp), *msbuild_args])
         elif tool not in ('ninja', 'make'):
             raise ValueError(f'Unexpected diagnostic generator: {tool}')
         data = observe(cmd, tool, temp)
         if tool == 'msbuild' and any(e['role'] == 'compile' and len(e['sources']) > 1 for e in data['events']):
             # Keep the native batch timeline. Never divide a batch duration among its inputs.
             subprocess.run([cmake, '--build', '.', '--target', 'clean', '--config', 'Release'], check=True)
-            data['file_pass'] = observe(cmd + ['/p:ForceImportBeforeCppTargets=' + str(HERE / 'part_files.targets')],
-                                        tool, temp)
+            # MultiToolTask ignores object-name batching; replay through ordinary CL tasks.
+            replay_cmd = ['/p:MultiProcCL=false' if arg.lower() == '/p:multiproccl=true' else arg for arg in cmd]
+            replay_cmd.append('/p:ForceImportBeforeCppTargets=' + str(HERE / 'part_files.targets'))
+            data['file_pass'] = observe(replay_cmd, tool, temp)
             def membership(trace):
                 return sorted((e['target'], s) for e in trace['events'] if e['role'] == 'compile' for s in e['sources'])
             if membership(data) != membership(data['file_pass']):

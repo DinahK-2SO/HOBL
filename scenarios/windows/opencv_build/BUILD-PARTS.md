@@ -32,6 +32,12 @@ The host executable and its managed assembly need not share a directory. No prof
 Allow disk space for a second build tree. With `part_loops=0` (the default) no additional tree or Python-on-DUT dependency is required.
 
 The original uninstrumented loops finish first; only the clean Release build command supplies their seconds.
+On this branch, the Windows `aligned_workload` MSBuild + MSVC row uses the CI shared scheduling
+configuration: both the project limit and `MultiProcMaxCount` use the prepared logical CPU count,
+and `MultiProcCL`, `EnforceProcessCountAcrossBuilds`, and `EnableClServerMode` are enabled.
+The scored and native diagnostic builds use the same settings. If MSBuild reports a batch,
+the separate single-file replay disables `MultiProcCL`; use those file times for attribution,
+not as tuned per-file durations. Ninja, macOS, and legacy rows are unchanged.
 The diagnostic then configures a different build directory, checks source/tool/product identities and runs `part_loops` extra
 clean builds with the same version-program check. Increase `part_loops` equally on all rows for repeated part timings. An MSBuild
 round with batched sources needs **one more** clean build for file attribution. The extra time is outside the OpenCV score but inside

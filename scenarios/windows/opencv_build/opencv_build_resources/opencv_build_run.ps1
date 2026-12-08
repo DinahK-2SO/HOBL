@@ -141,6 +141,14 @@ $installLog = "$logDir\${prefix}_install.log"
 "Clean output: $cleanLog" | log
 $parallel = $config.parallel_jobs
 $buildArgs = if ($parallel -eq 'default') { @() } elseif ($parallel -match '^[1-9][0-9]*$') { @('--parallel', $parallel) } else { throw " ERROR - Invalid prepared parallelism: $parallel" }
+$msbuildArgs = @()
+if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild' -and $config.compiler -eq 'msvc') {
+    if ($parallel -eq 'default') { throw 'Expected a positive project limit and compiler budget for tuned MSBuild.' }
+    $msbuildArgs = @('/p:MultiProcCL=true', "/p:MultiProcMaxCount=$parallel",
+                     '/p:EnforceProcessCountAcrossBuilds=true', '/p:EnableClServerMode=true')
+    $buildArgs += @('--') + $msbuildArgs
+    "MSBuild Release arguments: $($buildArgs -join ' ')" | log
+}
 function Write-FailedLoop([string]$stage) {
     "HOBL_OPENCV_LOOP=" + (@{status='failed'; reason="$stage failed; see ${prefix}_$stage.log"; seconds=$buildTime} | ConvertTo-Json -Compress)
     exit 1
@@ -157,7 +165,7 @@ Write-RunPhaseMarker "phase.run_build.start"
 $buildDuration = Measure-Command {
     if ($Phase -eq 'parts') {
         & $config.parts_python (Join-Path $PSScriptRoot 'part_build.py') build $config.cmake_executable $config.builder `
-            $config.build_tool $parallel "$raw\${prefix}_actions.json" $Group $Commit $Loop *> $buildLog
+            $config.build_tool $parallel "$raw\${prefix}_actions.json" $Group $Commit $Loop @msbuildArgs *> $buildLog
     } else {
         & $config.cmake_executable --build . --config Release @buildArgs *> $buildLog
     }

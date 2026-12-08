@@ -28,7 +28,7 @@ public sealed class PartLogger : ILogger
     static string Role(string task)
     {
         switch (task.ToUpperInvariant()) {
-            case "CL": case "MASM": case "ARMASM": case "ARMASM64": return "compile";
+            case "CL": case "MULTITOOLTASK": case "MASM": case "ARMASM": case "ARMASM64": return "compile";
             case "LIB": return "archive";
             case "LINK": return "link";
             case "CUSTOMBUILD": case "EXEC": case "MIDL": case "RC": return "custom";

@@ -135,6 +135,23 @@ add_executable(opencv_version main.c)
 target_link_libraries(opencv_version PRIVATE opencv_world)
 install(TARGETS opencv_version DESTINATION bin)
 ''')
+            tuned = windows and tool == 'msbuild' and compiler == 'msvc'
+            if tuned:
+                with (origin / 'CMakeLists.txt').open('a') as fixture:
+                    fixture.write('''
+set_property(TARGET opencv_version PROPERTY VS_PROJECT_IMPORT "${CMAKE_SOURCE_DIR}/tuning.targets")
+''')
+                (origin / 'tuning.targets').write_text('''<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="CheckTuning" BeforeTargets="ClCompile">
+    <Error Condition="'$(ForceImportBeforeCppTargets)' == '' And '$(MultiProcCL)' != 'true' Or
+                      '$(ForceImportBeforeCppTargets)' != '' And '$(MultiProcCL)' != 'false' Or
+                      '$(MultiProcMaxCount)' != '$(ExpectedJobs)' Or
+                      '$(EnforceProcessCountAcrossBuilds)' != 'true' Or '$(EnableClServerMode)' != 'true'"
+           Text="Missing expected CI scheduling properties." />
+  </Target>
+</Project>
+''')
+                env['ExpectedJobs'] = run(['pwsh', '-NoProfile', '-Command', '[Environment]::ProcessorCount']).strip()
             for name, body in [('a.cpp', 'int a() {return 1;}'), ('b.cpp', 'int b() {return 2;}'),
                                ('main.c', 'int main(void) {return 0;}')]:
                 (origin / name).write_text(body)
@@ -189,8 +206,17 @@ install(TARGETS opencv_version DESTINATION bin)
                 self.assertEqual(receipt['status'], 'passed')
                 self.assertTrue((raw / f'{phase}_1_check.log').exists())
                 if phase == 'parts':
-                    self.assertEqual(hashlib.sha256((raw / 'parts_1_actions.json').read_bytes()).hexdigest(),
-                                     receipt['parts_sha256'])
+                    archive = (raw / 'parts_1_actions.json').read_bytes()
+                    self.assertEqual(hashlib.sha256(archive).hexdigest(), receipt['parts_sha256'])
+                    if tuned:
+                        data = json.loads(archive)
+                        self.assertIn(['a.cpp', 'b.cpp'],
+                                      [sorted(Path(s).name for s in e['sources']) for e in data['events']
+                                       if e['role'] == 'compile'])
+                        self.assertCountEqual(
+                            [tuple(Path(s).name for s in e['sources']) for e in data['file_pass']['events']
+                             if e['role'] == 'compile'],
+                            [('a.cpp',), ('b.cpp',), ('main.c',)])
                     if windows:
                         cfg = dict(s.split('=', 1) for s in (raw / 'configuration.txt').read_text().splitlines())
                         self.assertEqual(Path(cfg['parts_python']), expected_python)
