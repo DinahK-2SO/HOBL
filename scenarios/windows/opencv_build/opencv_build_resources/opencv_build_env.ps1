@@ -24,8 +24,8 @@ if (Test-Path -LiteralPath $pin) {
 }
 $vs = $vs.TrimEnd('\')
 $pinnedClang = if ($LlvmRoot) {
-    if ($BuildTool -ne 'ninja' -or $Compiler -ne 'clang-cl' -or -not [IO.Path]::IsPathFullyQualified($LlvmRoot)) {
-        throw 'An explicit LLVM installation requires Windows Ninja + clang-cl and an absolute DUT path.'
+    if ($BuildTool -notin 'ninja','msbuild' -or $Compiler -ne 'clang-cl' -or -not [IO.Path]::IsPathFullyQualified($LlvmRoot)) {
+        throw 'An explicit LLVM installation requires clang-cl and an absolute DUT path.'
     }
     $exe = Join-Path $LlvmRoot 'bin\clang-cl.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing pinned compiler: $exe" }
@@ -56,6 +56,21 @@ $ninja = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
 $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
 $llvm = Join-Path $vs "VC\Tools\Llvm\$nativeArch\bin"
 $env:Path = (@($preferred) + @($env:Path, $cmake, $ninja, $llvm, "$vs\VC\Tools\Llvm\bin") -join ';')
+if ($pinnedClang -and $BuildTool -eq 'msbuild') {
+    # ClangCL uses these properties for its executable and builtin headers, not just PATH.
+    $requestedLlvm = Split-Path $pinnedClang -Parent
+    $env:LLVMInstallDir = Split-Path $requestedLlvm -Parent
+    $versionOutput = & $pinnedClang --version
+    $version = [regex]::Match(($versionOutput -join "`n"), '(?m)^clang version (\d+\.\d+\.\d+)')
+    if ($LASTEXITCODE -ne 0 -or -not $version.Success) { throw "Cannot identify pinned clang-cl: $pinnedClang" }
+    $env:LLVMToolsVersion = $version.Groups[1].Value
+    $resource = if ([version]$env:LLVMToolsVersion -ge [version]'16.0') { $env:LLVMToolsVersion.Split('.')[0] } else { $env:LLVMToolsVersion }
+    foreach ($requiredPath in @("lib\clang\$resource\include\stddef.h", 'bin\lld-link.exe', 'bin\llvm-lib.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $env:LLVMInstallDir $requiredPath) -PathType Leaf)) {
+            throw "Incomplete MSBuild ClangCL installation: missing $requiredPath in $env:LLVMInstallDir"
+        }
+    }
+}
 if ($requestedLlvm -and $BuildTool -eq 'msbuild') {
     # The ClangCL MSBuild toolset honors LLVMInstallDir regardless of the interactive PATH.
     if (-not (Test-Path -LiteralPath (Join-Path $requestedLlvm 'clang-cl.exe') -PathType Leaf)) {

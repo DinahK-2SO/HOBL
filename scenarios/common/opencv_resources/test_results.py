@@ -79,9 +79,11 @@ class ResultsTests(unittest.TestCase):
                      'C:/a;b', '//server/share/tool', 'C:/'):
             with self.subTest(root=root), self.assertRaisesRegex(ValueError, 'llvm_root'):
                 configuration(True, llvm_root=root)
-        for mode in ({'compiler': 'msvc'}, {'build_tool': 'msbuild'}):
-            with self.assertRaisesRegex(ValueError, 'ninja \\+ clang-cl'):
-                configuration(True, llvm_root='C:/Tools/LLVM', **mode)
+        for tool in ('ninja', 'msbuild'):
+            self.assertEqual(configuration(True, build_tool=tool, compiler='clang-cl',
+                                           llvm_root='D:/LLVM builds/custom')['llvm_root'], 'D:/LLVM builds/custom')
+            with self.assertRaisesRegex(ValueError, 'clang-cl'):
+                configuration(True, build_tool=tool, compiler='msvc', llvm_root='D:/LLVM builds/custom')
 
     def test_records_host_version_stamp_or_unknown(self):
         with patch('builtins.open', mock_open(read_data='build-7-g1234567\n')) as stamp:

@@ -340,8 +340,10 @@ cmake_language(DEFER CALL record_options)
                 chains = root / 'hobl_data' / 'opencv_raw' / primary['group'] / 'toolchains.json'
                 clang = next(Path(t['compiler']['path']) for t in json.loads(chains.read_bytes())['toolchains'] if t['language'] == 'CXX')
                 minimal_path = str(Path(os.environ['SystemRoot']) / 'System32')
+                # This prep tests explicit LLVM discovery; CMake itself may be provisioned outside VS.
+                prep_path = minimal_path + os.pathsep + str(Path(primary['cmake_executable']).parent)
                 builds += [prep(original, compiler='msvc'),
-                           prep(original, tool='msbuild', extra_env={'PATH': minimal_path, 'LLVMInstallDir': str(clang.parent.parent)})]
+                           prep(original, tool='msbuild', extra_env={'PATH': prep_path, 'LLVMInstallDir': str(clang.parent.parent)})]
                 self.assertEqual(len({g['group'] for g in builds}), 4)
                 self.assertIn('Missing pinned compiler', prep(original, llvm_root=root / 'absent', success=False))
                 shadow = root / 'shadow'
@@ -352,6 +354,11 @@ cmake_language(DEFER CALL record_options)
                 self.assertNotEqual(pinned['group'], primary['group'])
                 self.assertEqual(pinned['clang_cl_sha256'], hashlib.sha256(clang.read_bytes()).hexdigest())
                 builds.append(pinned)
+                pinned_msbuild = prep(original, tool='msbuild', llvm_root=clang.parent.parent,
+                                      extra_env={'LLVMInstallDir': str(shadow)})
+                self.assertEqual(pinned_msbuild['clang_cl_sha256'], pinned['clang_cl_sha256'])
+                self.assertNotEqual(pinned_msbuild['group'], pinned['group'])
+                builds.append(pinned_msbuild)
                 drive = root.drive[0].upper()
                 fs = run('pwsh', '-NoProfile', '-Command', f'(Get-Volume -DriveLetter {drive}).FileSystem').stdout.strip()
                 if fs in ('NTFS', 'ReFS'):
@@ -368,8 +375,8 @@ cmake_language(DEFER CALL record_options)
                            '-Phase', 'measured', '-Loop', '1']
                     if fs in ('NTFS', 'ReFS') and g == placed:
                         cmd.extend(('-WorkspaceVolume', volume))
-                    if g == pinned:
-                        cmd.extend(('-ExpectedClangHash', pinned['clang_cl_sha256']))
+                    if g in (pinned, pinned_msbuild):
+                        cmd.extend(('-ExpectedClangHash', g['clang_cl_sha256']))
                         wrong_pin = run(*cmd[:-1], '0' * 64, check=False)
                         self.assertNotEqual(wrong_pin.returncode, 0)
                         self.assertIn('pinned compiler receipt', wrong_pin.stderr)
@@ -383,6 +390,10 @@ cmake_language(DEFER CALL record_options)
                     p = run(*cmd, check=False)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(loop_result(p.stdout)['status'], 'passed')
+                if win and g == pinned_msbuild:
+                    self.assertIn(f"/p:MultiProcMaxCount={g['parallel_jobs']}", p.stdout)
+                    self.assertIn(f'/p:CLToolPath={clang.parent}', p.stdout)
+                    self.assertNotIn('/p:EnableClServerMode=true', p.stdout)
                 logs = root / 'hobl_data' / 'opencv_raw' / g['group']
                 self.assertTrue((logs / 'measured_1_check.log').is_file())
                 self.assertIn('EXECUTABLE opencv_version', (logs / 'targets.txt').read_text())

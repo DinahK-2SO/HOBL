@@ -14,7 +14,7 @@ Set parameters under `opencv_build:` (Windows) or `mac_opencv_build:` (macOS).
 | `build_config` | `aligned_workload` on both platforms: build `opencv_world` and examples | `legacy`: the platform-specific historical build options |
 | `build_tool` | `ninja` | Windows: `msbuild` (VS 2022 generator); macOS: `make` |
 | `compiler` | Windows: `clang-cl`; macOS: `apple-clang` | Windows: `msvc`. Selecting a generator does not select a compiler. |
-| `llvm_root` | Windows: `default` (normal tool discovery) | With Ninja + `clang-cl`, select a local installation on the DUT. Its `bin\clang-cl.exe` is required. |
+| `llvm_root` | Windows: `default` (normal tool discovery) | With Ninja or MSBuild + `clang-cl`, select a local LLVM installation on the DUT. |
 | `warmup_loops`, `loops` | `0` warm-ups, `1` measured build per group | Independently choose nonnegative warm-ups and positive measured rounds. For example, `3` and `2` run **five** builds per group. |
 | `summary_stat` | `median` | `mean` for arithmetic mean. Select the same method before comparing jobs. |
 | `workspace_volume` | `default`: use the existing DUT workspace, without a filesystem assertion | Windows: `<drive-letter>-NTFS` or `<drive-letter>-ReFS` (case-insensitive, no colon). Mac: `APFS` requires the source and build on the same local APFS volume. |
@@ -88,7 +88,7 @@ Native LLVM measurements require a compiler executable for the DUT's own
 architecture; producing ARM64 objects alone does not establish that.
 
 To compare LLVM distributions, provision separate installation directories on
-the Windows DUT before the run. For each row, use the same OpenCV SHA, Ninja,
+the Windows DUT before the run. For each row, use the same OpenCV SHA, generator,
 volume and loop counts; vary only `llvm_root` and the report name. For example:
 
 ```text
@@ -104,11 +104,23 @@ the driver against the setup receipt before timing. A driver hash identifies
 the executable, not the entire distribution; keep the package hash as well.
 Use builds of the same LLVM revision when isolating PGO or LTO.
 
+For MSBuild, set `build_tool=msbuild compiler=clang-cl` (both under the
+`opencv_build:` namespace) and supply `llvm_root` on both rows. The VS 2022
+ClangCL toolset must be present. Each LLVM root needs `bin\clang-cl.exe`,
+`bin\lld-link.exe`, `bin\llvm-lib.exe` and its matching builtin headers. The
+scenario uses the selected root for configuration, and pins the compiler,
+linker and librarian directories again for the Release build. An aligned,
+explicit-root ClangCL row uses the same project and shared compile budgets
+as the tuned MSVC row; `EnableClServerMode` is specific to MSVC. An upstream
+snapshot and a custom package at different revisions compare whole packages,
+not solely the effect of profile or link-time optimization.
+
 On this branch, Windows `aligned_workload` with `build_tool=msbuild` and
 `compiler=msvc` uses the prepared logical processor count for both the project
 limit and `MultiProcMaxCount`. Warm-up and measured Release builds enable
 `MultiProcCL`, `EnforceProcessCountAcrossBuilds` and `EnableClServerMode`;
-the run log records the arguments. Ninja, ClangCL and `legacy` are unchanged.
+the run log records the arguments. Ninja, unpinned ClangCL and `legacy`
+scheduling are unchanged.
 
 For each passing row, retain the job/run identifier, HOBL version label, actual OpenCV SHA,
 `.PASS`, `<scenario>_results.csv` and `opencv_raw` in the authorized results

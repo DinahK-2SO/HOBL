@@ -26,7 +26,7 @@ def defaults(params, module, windows):
         params.setDefault(module, key, value, desc=desc)
     if windows:
         params.setDefault(module, 'llvm_root', 'default', desc=(
-            'Windows Ninja + clang-cl: default discovery or a local DUT directory containing bin/clang-cl.exe'))
+            'Windows clang-cl (Ninja or MSBuild): default discovery or a local DUT directory containing bin/clang-cl.exe'))
     params.setDefault(module, 'workspace_volume', 'default', desc=(
         'default, or <DUT drive letter>-<filesystem>, e.g. D-NTFS or R-ReFS (local fixed drives only)' if windows else
         'default, or APFS to require and record one local APFS source/build volume'))
@@ -63,8 +63,8 @@ def settings(get, windows):
                 summary_stat=choice('summary_stat', ('median', 'mean')))
     if windows and get('llvm_root') != 'default':
         root = get('llvm_root').replace('\\', '/').rstrip('/')
-        if (config['build_tool'], config['compiler']) != ('ninja', 'clang-cl'):
-            raise ValueError('llvm_root requires the Windows ninja + clang-cl combination.')
+        if config['compiler'] != 'clang-cl':
+            raise ValueError('llvm_root requires the Windows clang-cl compiler.')
         # This value crosses a quoted RPC command line and a CMake list.
         if (not re.fullmatch(r'[A-Za-z]:/(?:[A-Za-z0-9 _().-]+/)*[A-Za-z0-9 _().-]+', root) or
                 any(part.endswith(('.', ' ')) for part in root[3:].split('/'))):

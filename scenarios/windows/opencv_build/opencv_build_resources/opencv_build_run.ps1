@@ -85,6 +85,7 @@ if ([IO.Path]::GetFileName($config.cmake_executable) -ne 'cmake.exe' -or
 $compilers = @((Get-Content -LiteralPath "$raw\toolchains.json" -Raw | ConvertFrom-Json).toolchains |
     Where-Object { $_.language -in 'C','CXX' } | ForEach-Object { $_.compiler.path })
 if ($compilers.Count -ne 2) { throw "Missing prepared C/C++ toolchains for $Group. Repeat prep." }
+$pinned = $null
 if ($ExpectedClangHash -or $config.pinned_clang_cl) {
     if (-not $config.pinned_clang_cl -or $config.pinned_clang_sha256 -ne $ExpectedClangHash) {
         throw 'Missing or inconsistent pinned compiler receipt. Repeat prep.'
@@ -117,14 +118,22 @@ if ($config.compiler -eq 'clang-cl') {
         if ($machine -ne $hostMachine) { throw "Non-native clang-cl: this DUT needs $hostMachine, but '$path' is $machine. Repeat prep with native LLVM." }
     }
 }
+$envArgs = @{ BuildTool=$config.build_tool; Compiler=$config.compiler; PreparedInstance=$config.vs_instance }
 if ($config.build_tool -eq 'msbuild') {
     $env:VCTargetsPath = $config.vc_targets_path
     if ($config.compiler -eq 'clang-cl') {
         $env:LLVMInstallDir = $config.llvm_install_dir
         $env:LLVMToolsVersion = $config.llvm_tools_version
+        if ($pinned) {
+            $root = Split-Path (Split-Path $pinned -Parent) -Parent
+            if (-not $config.llvm_install_dir -or [IO.Path]::GetFullPath($config.llvm_install_dir).TrimEnd('\') -ne $root) {
+                throw 'MSBuild LLVM root does not match the prepared driver. Repeat prep.'
+            }
+            $envArgs.LlvmRoot = $root
+        }
     }
 }
-. (Join-Path $PSScriptRoot 'opencv_build_env.ps1') -BuildTool $config.build_tool -Compiler $config.compiler -PreparedInstance $config.vs_instance
+. (Join-Path $PSScriptRoot 'opencv_build_env.ps1') @envArgs
 $workspaceScript = Join-Path $PSScriptRoot 'Get-OpenCvWorkspace.ps1'
 $placement = @{ WorkspaceVolume=$WorkspaceVolume; OpenCVVersion=$OpenCVVersion; Group=$Group; CheckCache=$true }
 $workspace = & $workspaceScript @placement
@@ -153,10 +162,21 @@ $installLog = "$logDir\${prefix}_install.log"
 "Clean output: $cleanLog" | log
 $parallel = $config.parallel_jobs
 $buildArgs = if ($parallel -eq 'default') { @() } elseif ($parallel -match '^[1-9][0-9]*$') { @('--parallel', $parallel) } else { throw " ERROR - Invalid prepared parallelism: $parallel" }
-if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild' -and $config.compiler -eq 'msvc') {
+$nativeArgs = @()
+if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild' -and
+    ($config.compiler -eq 'msvc' -or $envArgs.LlvmRoot)) {
     if ($parallel -eq 'default') { throw 'Tuned MSBuild requires the prepared processor count.' }
-    $buildArgs += @('--', '/p:MultiProcCL=true', "/p:MultiProcMaxCount=$parallel",
-                    '/p:EnforceProcessCountAcrossBuilds=true', '/p:EnableClServerMode=true')
+    $nativeArgs += @('/p:MultiProcCL=true', "/p:MultiProcMaxCount=$parallel", '/p:EnforceProcessCountAcrossBuilds=true')
+    # ClangCL's MultiToolTask honors the shared budget; cl.exe server mode is MSVC-only.
+    if ($config.compiler -eq 'msvc') { $nativeArgs += '/p:EnableClServerMode=true' }
+}
+if ($envArgs.LlvmRoot) {
+    $pinnedBin = Split-Path $pinned -Parent
+    $nativeArgs += @("/p:LLVMInstallDir=$($envArgs.LlvmRoot)", "/p:LLVMToolsVersion=$env:LLVMToolsVersion",
+                     "/p:CLToolPath=$pinnedBin", "/p:LinkToolPath=$pinnedBin", "/p:LibToolPath=$pinnedBin")
+}
+if ($nativeArgs.Count) {
+    $buildArgs += @('--') + $nativeArgs
     "MSBuild Release arguments: $($buildArgs -join ' ')" | log
 }
 function Write-FailedLoop([string]$stage) {
