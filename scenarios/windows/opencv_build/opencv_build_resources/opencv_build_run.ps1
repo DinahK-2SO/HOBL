@@ -153,6 +153,12 @@ $installLog = "$logDir\${prefix}_install.log"
 "Clean output: $cleanLog" | log
 $parallel = $config.parallel_jobs
 $buildArgs = if ($parallel -eq 'default') { @() } elseif ($parallel -match '^[1-9][0-9]*$') { @('--parallel', $parallel) } else { throw " ERROR - Invalid prepared parallelism: $parallel" }
+if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild' -and $config.compiler -eq 'msvc') {
+    if ($parallel -eq 'default') { throw 'Tuned MSBuild requires the prepared processor count.' }
+    $buildArgs += @('--', '/p:MultiProcCL=true', "/p:MultiProcMaxCount=$parallel",
+                    '/p:EnforceProcessCountAcrossBuilds=true', '/p:EnableClServerMode=true')
+    "MSBuild Release arguments: $($buildArgs -join ' ')" | log
+}
 function Write-FailedLoop([string]$stage) {
     "HOBL_OPENCV_LOOP=" + (@{status='failed'; reason="$stage failed; see ${prefix}_$stage.log"; seconds=$buildTime} | ConvertTo-Json -Compress)
     exit 1

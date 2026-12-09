@@ -104,6 +104,12 @@ the driver against the setup receipt before timing. A driver hash identifies
 the executable, not the entire distribution; keep the package hash as well.
 Use builds of the same LLVM revision when isolating PGO or LTO.
 
+On this branch, Windows `aligned_workload` with `build_tool=msbuild` and
+`compiler=msvc` uses the prepared logical processor count for both the project
+limit and `MultiProcMaxCount`. Warm-up and measured Release builds enable
+`MultiProcCL`, `EnforceProcessCountAcrossBuilds` and `EnableClServerMode`;
+the run log records the arguments. Ninja, ClangCL and `legacy` are unchanged.
+
 For each passing row, retain the job/run identifier, HOBL version label, actual OpenCV SHA,
 `.PASS`, `<scenario>_results.csv` and `opencv_raw` in the authorized results
 store. Read `scenario_runtime` from the scenario CSV. For a selected volume,

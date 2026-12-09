@@ -186,6 +186,13 @@ cmake_language(DEFER CALL record_options)
 
     @unittest.skipUnless(os.name == 'nt' or platform.system() == 'Darwin', 'Windows or macOS DUT tools required')
     def test_fetch_configure_and_replay(self):
+        self._fetch_configure_and_replay()
+
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('pwsh'), 'Windows PowerShell Core required')
+    def test_tuned_msbuild_release(self):
+        self._fetch_configure_and_replay(msbuild_controls=True)
+
+    def _fetch_configure_and_replay(self, msbuild_controls=False):
         # A real local Git remote and tiny CMake build; no installs, GitHub or lab equipment.
         with tempfile.TemporaryDirectory(prefix='hobl opencv ') as tmp:
             root = Path(tmp)
@@ -269,6 +276,39 @@ cmake_language(DEFER CALL record_options)
             original = run('git', 'rev-parse', 'HEAD').stdout.strip()
             run('git', 'tag', '-a', '4.10.0', '-m', 'annotated')
             run('git', 'branch', '5.x')
+
+            if msbuild_controls:
+                # Exercise the actual staged runner, including clean, install and product check.
+                for tool, recipe in (('msbuild', 'aligned_workload'), ('msbuild', 'legacy'),
+                                     ('ninja', 'aligned_workload')):
+                    group = prep(original, tool, 'msvc', recipe)
+                    tuned = tool == 'msbuild' and recipe == 'aligned_workload'
+                    n = group['parallel_jobs']
+                    build = resources.parent / 'opencv_build_work' / ('b-' + group['group'])
+                    witness = build / 'scheduling.txt'
+                    if tuned:
+                        (build / 'Directory.Build.targets').write_text('''<Project>
+  <Target Name="RecordScheduling" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'opencv_version'">
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/scheduling.txt" Overwrite="true"
+      Lines="$(MultiProcCL)|$(MultiProcMaxCount)|$(EnforceProcessCountAcrossBuilds)|$(EnableClServerMode)" />
+  </Target>
+</Project>''')
+                    for phase in (('warmup', 'measured') if tuned else ('measured',)):
+                        witness.unlink(missing_ok=True)
+                        p = run('pwsh', '-NoProfile', '-File', resources / (module + '_run.ps1'),
+                                '-OpenCVVersion', original, '-Commit', original, '-Group', group['group'],
+                                '-Phase', phase, '-Loop', '1', check=False)
+                        if p.returncode:
+                            logs = root / 'hobl_data' / 'opencv_raw' / group['group']
+                            detail = ''.join(f.read_text(errors='replace')[-2000:] for f in logs.glob(f'{phase}_1_*.log'))
+                            self.fail(p.stdout + p.stderr + detail)
+                        self.assertEqual(loop_result(p.stdout)['status'], 'passed')
+                        if tuned:
+                            self.assertEqual(witness.read_text(encoding='utf-8-sig').strip(), f'true|{n}|true|true')
+                            self.assertIn(f'MSBuild Release arguments: --parallel {n} -- /p:MultiProcCL=true', p.stdout)
+                        else:
+                            self.assertNotIn('MSBuild Release arguments:', p.stdout)
+                return
 
             self.assertEqual([prep(v)['opencv_commit'] for v in selected_versions('both')], [original, original])
             run('git', 'commit', '--allow-empty', '-m', 'new tip')
