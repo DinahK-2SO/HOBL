@@ -142,6 +142,13 @@ $installLog = "$logDir\${prefix}_install.log"
 $parallel = $config.parallel_jobs
 $buildArgs = if ($parallel -eq 'default') { @() } elseif ($parallel -match '^[1-9][0-9]*$') { @('--parallel', $parallel) } else { throw " ERROR - Invalid prepared parallelism: $parallel" }
 $msbuildArgs = @()
+if ($Phase -eq 'parts' -and $config.build_tool -eq 'msbuild') {
+    $drivers = @($compilers | Select-Object -Unique)
+    if ($drivers.Count -ne 1 -or [IO.Path]::GetFileName($drivers[0]) -ine 'cl.exe') {
+        throw 'Expected one prepared MSVC C/C++ driver for the diagnostic CPU replay.'
+    }
+    $env:HOBL_PART_MSVC_COMPILER = $drivers[0]
+}
 if ($config.recipe -eq 'aligned_workload' -and $config.build_tool -eq 'msbuild' -and $config.compiler -eq 'msvc') {
     if ($parallel -eq 'default') { throw 'Expected a positive project limit and compiler budget for tuned MSBuild.' }
     $msbuildArgs = @('/p:MultiProcCL=true', "/p:MultiProcMaxCount=$parallel",

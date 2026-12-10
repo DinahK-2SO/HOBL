@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 # Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-"""Compare five passing pinned OpenCV archives against both Mac references."""
+"""Compare five passing OpenCV archives, or per-file CPU for one Windows/Mac pair."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ import json
 import re
 import statistics
 from collections import Counter, defaultdict
+from itertools import chain
 from pathlib import Path
 
 from .compare import read_group
@@ -78,6 +79,27 @@ def summarize(data, locate, units):
     return times, counts, timeline
 
 
+def file_cpu(trace, locate, units):
+    """CPU microseconds and measured invocation counts, never filled from elapsed time."""
+    sample = defaultdict(Counter)
+    for event in trace['events']:
+        cpu = event.get('cpu')
+        if cpu is None:
+            if event.get('cpu_status') == 'measured':
+                raise ValueError('Measured compile CPU is missing its counters')
+            continue
+        if (trace.get('cpu_method') not in ('windows-job', 'posix-waited-children') or
+                event.get('cpu_status') != 'measured' or event['role'] != 'compile' or
+                not isinstance(cpu, dict) or any(type(cpu.get(k)) is not int or cpu[k] < 0
+                                                  for k in ('user_us', 'kernel_us'))):
+            raise ValueError('Invalid compiler CPU measurement')
+        if len(event['sources']) == 1:
+            label = units.get((event['target'], locate(event['sources'][0])))
+            if label is not None:
+                sample[label].update(user=cpu['user_us'], kernel=cpu['kernel_us'], measured=1)
+    return sample
+
+
 def load(path):
     meta, _, targets, (base_options, base_generated) = read_group(path)
     if meta['opencv_commit'] != PIN or int(meta.get('part_loops', 0)) <= 0:
@@ -109,7 +131,7 @@ def load(path):
         modules[label] = module(p)
         if p in generated:
             generated_labels[label] = generated[p] if generated[p] == base_generated.get(p) else None
-    rounds = []
+    rounds, cpu_rounds, cpu_clocks = [], [], []
     for loop, digest in enumerate(index['loops'], 1):
         data = verified_json(raw / f'parts_{loop}_actions.json', digest)
         if (data['schema'], data['group'], data['opencv_commit'], data['loop'], data['build_tool']) != (
@@ -130,7 +152,12 @@ def load(path):
                 dest.update({k: v for k, v in src.items() if k[0] in levels})
             timeline.extend(('file replay', *event) for event in rt)
         rounds.append((times, counts, timeline))
-    return dict(meta=meta, expected=expected, generated=generated_labels, modules=modules, rounds=rounds)
+        trace = data.get('file_pass', data)
+        cpu_rounds.append(file_cpu(trace, locate, units))
+        cpu_clocks.append(('file replay' if 'file_pass' in data else 'native') + ': ' +
+                          trace.get('cpu_method', 'not recorded'))
+    return dict(meta=meta, expected=expected, generated=generated_labels, modules=modules, rounds=rounds,
+                cpu_rounds=cpu_rounds, cpu_clocks=cpu_clocks)
 
 
 def matched_file(name, win, mac, labels):
@@ -203,6 +230,70 @@ def write_csv(file, fields, rows):
         writer.writerows(rows)
 
 
+def compare_cpu(win, mac):
+    labels = ('Windows', 'Mac')
+    names = win['expected'].keys() | mac['expected'].keys()
+    matches = {n: matched_file(n, win, mac, labels) for n in names}
+    modules = defaultdict(list)
+    for n in sorted(names):
+        if matches[n] == 'matched':
+            modules[win['modules'][n]].append(n)
+
+    def values(side, members):
+        expected = sum(side['expected'].get(n, 0) for n in members)
+        method = {'mean': statistics.mean, 'median': statistics.median}[side['meta']['summary_stat']]
+        loops = [sum((r[n] for n in members if n in r), Counter()) for r in side['cpu_rounds']]
+        count = ';'.join(str(c['measured']) for c in loops)
+        complete = all(r[n]['measured'] == side['expected'][n] for r in side['cpu_rounds']
+                       for n in members if n in side['expected'])
+        if not expected or not complete:
+            return (None, None, None, count, expected)
+        # Aggregate a loop before summarizing. Median(user)+median(kernel)
+        # need not equal median(user+kernel) across several distinct loops.
+        usec = ([c['user'] for c in loops], [c['kernel'] for c in loops],
+                [c['user'] + c['kernel'] for c in loops])
+        return (*[method(v) / 1e6 for v in usec], count, expected)
+
+    def row(level, part, members, status):
+        a, b = (values(side, members) for side in (win, mac))
+        if status == 'matched' and (a[2] is None or b[2] is None):
+            missing = ' and '.join(label for label, v in zip(labels, (a, b)) if v[2] is None)
+            status = 'missing or incomplete CPU coverage on ' + missing
+        delta = a[2] - b[2] if status == 'matched' else None
+        return dict(level=level, part=part, matched_sources=len(members) if level == 'module' else None,
+                    windows_user_s=a[0], windows_kernel_s=a[1], windows_cpu_s=a[2],
+                    mac_user_s=b[0], mac_kernel_s=b[1], mac_cpu_s=b[2], delta_cpu_s=delta,
+                    delta_cpu_pct=100 * delta / b[2] if delta is not None and b[2] else None,
+                    windows_measured=a[3], windows_expected_per_loop=a[4],
+                    mac_measured=b[3], mac_expected_per_loop=b[4], status=status)
+    for n in sorted(names):
+        yield row('file', n, [n], matches[n])
+    for mod, members in sorted(modules.items()):
+        yield row('module', mod, members, 'matched')
+
+
+def write_cpu_report(output, pairs):
+    rows = (dict(windows=stack_name((w['meta']['build_tool'], w['meta']['compiler'])),
+                 mac=stack_name((m['meta']['build_tool'], m['meta']['compiler'])),
+                 windows_run=w['meta']['run_id'], mac_run=m['meta']['run_id'],
+                 windows_clock=';'.join(w['cpu_clocks']), mac_clock=';'.join(m['cpu_clocks']), **r)
+            for w, m in pairs for r in compare_cpu(w, m))
+    first = next(rows)
+    write_csv(output / 'cpu-parts.csv', first.keys(), chain([first], rows))
+
+
+def cpu_pair(windows, mac, output):
+    win, ref = load(windows), load(mac)
+    if (win['meta']['build_tool'], win['meta']['compiler']) not in STACKS[:3] or (
+            ref['meta']['build_tool'], ref['meta']['compiler']) not in STACKS[3:]:
+        raise ValueError('Pass one Windows archive followed by one Mac archive')
+    for k in ('hobl_version', 'summary_stat', 'part_loops'):
+        if win['meta'][k] != ref['meta'][k] or win['meta'][k] in ('', 'Unknown'):
+            raise ValueError(f'Cannot compare CPU: unmatched {k}')
+    output.mkdir(parents=True, exist_ok=False)
+    write_cpu_report(output, [(win, ref)])
+
+
 def report(paths, output):
     stacks = {}
     for path in paths:
@@ -233,6 +324,7 @@ def report(paths, output):
     output.mkdir(parents=True, exist_ok=False)
     fields = rows[0].keys()
     write_csv(output / 'all-parts.csv', fields, rows)
+    write_cpu_report(output, ((stacks[w], stacks[m]) for w in STACKS[:3] for m in STACKS[3:]))
     for key, file in (('delta_s', 'by-seconds.csv'), ('delta_pct', 'by-percent.csv')):
         positive = (r for r in rows if r[key] is not None and r[key] > 0)
         write_csv(output / file, fields, sorted(positive, key=lambda r: (r['windows'], r['mac'], r['level'],
@@ -261,9 +353,15 @@ def report(paths, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='new report directory in approved local storage')
-    parser.add_argument('groups', type=Path, nargs=5, help='one extracted passing run or explicit group per stack')
+    parser.add_argument('--cpu-pair', action='store_true', help='write CPU tables for one Windows/Mac pair')
+    parser.add_argument('groups', type=Path, nargs='+', help='extracted passing runs or explicit groups')
     args = parser.parse_args()
+    if len(args.groups) != (2 if args.cpu_pair else 5):
+        parser.error('expected two groups (Windows then Mac) with --cpu-pair; otherwise all five stacks')
     try:
-        report(args.groups, args.output)
+        if args.cpu_pair:
+            cpu_pair(*args.groups, args.output)
+        else:
+            report(args.groups, args.output)
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.exit(1, f'Cannot compare build parts: {error}\n')

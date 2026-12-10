@@ -28,19 +28,20 @@ pyenv-win selection (`pyenv which python`) and verifies the real `sys.executable
 executable across RPCs; the probe does not install Python, change PATH or change pyenv's global version. Host reporting Python
 is separate. For MSBuild, preflight also asks the selected VS 2022 MSBuild host for its loaded logger contract,
 compiles the logger with the Windows .NET Framework C# compiler, and checks that this host actually records a task.
-The host executable and its managed assembly need not share a directory. No profiler installation, privileged trace or patch to OpenCV is needed.
+The host executable and its managed assembly need not share a directory. Windows diagnostic runs also use the existing .NET Framework C# compiler for the CPU observer. No profiler installation, privileged trace or patch to OpenCV is needed.
 Allow disk space for a second build tree. With `part_loops=0` (the default) no additional tree or Python-on-DUT dependency is required.
 
 The original uninstrumented loops finish first; only the clean Release build command supplies their seconds.
 On this branch, the Windows `aligned_workload` MSBuild + MSVC row uses the CI shared scheduling
 configuration: both the project limit and `MultiProcMaxCount` use the prepared logical CPU count,
 and `MultiProcCL`, `EnforceProcessCountAcrossBuilds`, and `EnableClServerMode` are enabled.
-The scored and native diagnostic builds use the same settings. If MSBuild reports a batch,
-the separate single-file replay disables `MultiProcCL`; use those file times for attribution,
-not as tuned per-file durations. Ninja, macOS, and legacy rows are unchanged.
+The scored and native diagnostic builds use the same settings. MSBuild always
+uses a separate single-file replay for compiler CPU: it disables batching, `/MP`
+and compiler-server reuse. Its per-file wall and CPU times are not native tuned
+batch times. Ninja and Make observe the compiler command in their diagnostic build.
 The diagnostic then configures a different build directory, checks source/tool/product identities and runs `part_loops` extra
-clean builds with the same version-program check. Increase `part_loops` equally on all rows for repeated part timings. An MSBuild
-round with batched sources needs **one more** clean build for file attribution. The extra time is outside the OpenCV score but inside
+clean builds with the same version-program check. Increase `part_loops` equally on all rows for repeated part timings. Each MSBuild
+diagnostic round needs **one more** clean build for file attribution. The extra time is outside the OpenCV score but inside
 the overall HOBL scenario: do not use these diagnostic jobs as battery, energy or whole-scenario performance baselines.
 
 ## Compare the archives offline
@@ -66,6 +67,7 @@ a duplicate/missing stack or a mixed loop protocol are not accepted. The part st
 | Output | How to read it |
 |---|---|
 | `all-parts.csv` | Windows seconds, Mac seconds, signed `delta_s = Windows - Mac`, and `delta_pct = 100 * delta_s / Mac`. Positive = Windows slower; negative = Windows faster. The Mac in that row is the denominator. Blank is not zero. File counts are configured occurrences and observed actions per diagnostic loop (semicolon-separated). |
+| `cpu-parts.csv` | File CPU and matched-file module CPU in seconds: user, kernel and their total on each side, total CPU difference/percentage, clock, and measured vs. expected action counts. Negative = less Windows CPU; no percentage for a zero Mac denominator. |
 | `by-seconds.csv`, `by-percent.csv` | All positive comparable gaps sorted largest first **within each Windows/Mac pair and level**. A tiny Mac time can lead the percentage ranking but matter little in seconds. A zero Mac time gives no percentage; one-sided or unverified file work gets no delta or rank. |
 | `stacks.csv`, `timeline.csv` | Run/tool/volume/parallel-limit provenance; individual diagnostic actions with start/end seconds relative to that build, target and normalized source paths. Native and file-replay clocks are separate. |
 | `within-device.csv` | Same-device controls from the same five archives: Windows MSBuild vs Ninja at fixed MSVC, Windows MSVC vs clang-cl at fixed Ninja, and Mac Make vs Ninja at fixed Apple Clang. Deltas use the named reference, not the other device. |
@@ -90,6 +92,43 @@ diagnostic overhead. MSBuild records selected C++ task intervals, which also inc
 one task in the native timeline. For file timings only, the second build makes the existing object filenames explicit so MSBuild
 can issue separate CL tasks; it verifies the source membership and **never divides batch time by the file count**. Residual batches
 or unmapped inputs stay unassigned. Different backends can expose different custom work; do not treat missing events as zero.
+
+### Per-file CPU seconds
+
+Use `part_loops=1` or more on both platforms. In each `parts_<loop>_actions.json`,
+single-source compile events with `cpu_status="measured"` carry integer
+`cpu.user_us` and `cpu.kernel_us` in microseconds. Add them for total CPU;
+do not use `end-start`. Two busy threads can consume two CPU seconds in one
+elapsed second; waiting time is not CPU. Linking and non-compiler tasks are
+not charged to source files.
+
+* **Windows Ninja:** each launched compile command starts in its own Windows
+  Job Object before it can create children. Kernel accounting covers that
+  command and its in-job descendants, not the recorder or sibling builds.
+* **Windows MSBuild/MSVC:** use `file_pass.events` and its `cpu_method`, not
+  the native task stream. The ordinary CL task in the replay invokes the same
+  prepared compiler via an accounting proxy. The observer accepts only one
+  enclosed invocation in one single-source CL task of the same project.
+  Ambiguous matches, assembler tasks and remaining batches get no assigned CPU.
+* **macOS Ninja/Make:** a fresh launcher per compile reads `RUSAGE_CHILDREN`
+  before and after the command. This includes the driver and its waited-for
+  children, not concurrent sibling compilations or the launcher itself.
+
+These are local compiler-command costs. Work done in an already running
+external daemon, remote cache or other shared service is outside that process
+tree. Use local compilers without off-process caches for comparisons. Windows
+does not publish a partial total if descendants are still live at driver exit.
+No CPU is reconstructed from wall-only archives. Missing coverage in any loop
+blanks that side's file total and the affected matched-module total; genuine
+measured zeroes remain numeric. Module CPU sums the matched file actions
+inside each loop **before** summarizing. It is not whole-build CPU or delay.
+
+To compare just one Windows scenario with one Mac scenario, rather than a
+five-stack matrix, pass the two fresh passing archives in that order:
+
+```powershell
+python -m scenarios.common.opencv_resources.part_compare --cpu-pair --output C:\study\cpu-pair C:\study\win-run C:\study\mac-run
+```
 
 Start with wall partitions, then look at large matched module/file gaps in seconds **and** percentages. Confirm a repeatable
 candidate with its real compiler command and an uninstrumented full build. For a shortlisted translation unit, keep its
