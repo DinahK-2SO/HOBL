@@ -29,7 +29,6 @@ class Tool(Scenario):
     sched_policy = Params.get(module, 'sched_policy')
 
     _is_windows = False
-    _applied = False
     _script_path = ''
 
     def _parse_int_param(self, name, raw, low, high):
@@ -43,7 +42,6 @@ class Tool(Scenario):
 
     def initCallback(self, scenario):
         self.scenario = scenario
-        self._applied = False
         self._is_windows = self.platform.lower() == "windows"
         if not self._is_windows:
             logging.info("ppm_tune: skipping on non-Windows platform (%s)", self.platform)
@@ -68,39 +66,22 @@ class Tool(Scenario):
             f'-Action Apply -CpMinCores {self._cp_min_cores} '
             f'-Epp {self._epp} -SchedPolicy {self._sched_policy}'
         )
-        self._call(["powershell.exe", args])
-        self._applied = True
-
-    def _restore(self, fail_on_exception=True):
-        if not self._is_windows or not self._applied:
-            return
-        logging.info("ppm_tune: restoring original AC PPM settings")
-        args = f'-NoProfile -ExecutionPolicy Bypass -File "{self._script_path}" -Action Restore'
-        self._call(["powershell.exe", args], fail_on_exception=fail_on_exception)
-        self._applied = False
+        self._call(["powershell.exe", f'{args} -DataDir "{self.dut_data_path}\\ppm_tune"'])
 
     def testEndCallback(self):
-        self._restore(fail_on_exception=True)
+        if self._is_windows:
+            logging.info("ppm_tune: restoring and verifying original AC PPM settings")
+            self._restore(self._script_path)
+
+    def _restore(self, script_path):
+        args = (f'-NoProfile -ExecutionPolicy Bypass -File "{script_path}" -Action Restore '
+                f'-DataDir "{self.dut_data_path}\\ppm_tune"')
+        self._call(["powershell.exe", args])
 
     def dataReadyCallback(self):
         return
 
     def cleanup(self):
-        logging.debug("ppm_tune: cleanup")
-        if self._applied:
-            self._restore(fail_on_exception=False)
-            return
-
-        # Crash-recovery path: HOBL may invoke cleanup() on a fresh Tool instance
-        # without calling initCallback()/testBeginCallback(). Restore from any
-        # persisted saved_state.json left on the DUT (no-op if already restored).
-        is_windows = self._is_windows or str(getattr(self, 'platform', '')).lower() == 'windows'
-        dut_exec_path = getattr(self, 'dut_exec_path', '')
-        script_path = self._script_path or (f"{dut_exec_path}\\ppm_tune.ps1" if dut_exec_path else '')
-        if not is_windows or not script_path:
-            return
-        cmd = (
-            f'-NoProfile -ExecutionPolicy Bypass -Command '
-            f'"if (Test-Path -LiteralPath \'{script_path}\') {{ & \'{script_path}\' -Action Restore }}"'
-        )
-        self._call(["powershell.exe", cmd], fail_on_exception=False)
+        # Recovery must also work on a fresh Tool instance after an interrupted RPC.
+        if self.platform.lower() == 'windows' and self._check_remote_file_exists('ppm_tune_saved_state.json'):
+            self._restore(f'{self.dut_exec_path}\\ppm_tune.ps1')
